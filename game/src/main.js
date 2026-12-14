@@ -246,6 +246,7 @@ async function executeStrike(attacker, defender, opts = {}) {
       addFloater(defender, `-${result.dmg}`, defender.side === 'enemy' ? '#ffb35c' : '#ff8a8a', 29);
       burst(defender, defender.side === 'enemy' ? '#ff8a3c' : '#ff6a6a', 14);
     }
+    attacker.damageDealt = (attacker.damageDealt || 0) + result.dmg;
     if (attacker.side === 'player') stats.damageDealt += result.dmg;
     else stats.damageTaken += result.dmg;
     pushLog(ui.state, `${attacker.name} hits ${defender.name} for ${result.dmg}${result.crit ? ' (CRITICAL)' : ''}.`);
@@ -312,6 +313,7 @@ async function executeFireball(caster, cx, cy) {
     if (result.hit) {
       victim.flash = 1;
       addFloater(victim, `-${result.dmg}`, '#ffb35c', 29);
+      caster.damageDealt = (caster.damageDealt || 0) + result.dmg;
       ui.state.stats.damageDealt += result.dmg;
       pushLog(ui.state, `Emberfall burns ${victim.name} for ${result.dmg}.`);
       // Emberfall does not just hit — it leaves the victim burning for

@@ -8,6 +8,7 @@ import { terrainAt, terrainCharAt, turnOrder, livingUnits, statusLabels } from '
 import { drawTerrainDecor, drawUnitBody, drawPortrait } from './art.js';
 import { key } from './rules.js';
 import { threatFill } from './threat.js';
+import { chronicleLines, commandRating, mostValuableHero } from './chronicle.js';
 
 const TILE_FILL = {
   '.': ['#5d9a4e', '#548c46'], '=': ['#b09a6d', '#a38c60'], F: ['#477d42', '#3f703b'],
@@ -817,19 +818,31 @@ function drawEnd(ctx, ui) {
 
   const s = ui.state.stats;
   const heroesLeft = livingUnits(ui.state, 'player').length;
-  panel(ctx, 390, 386, 500, 226, PALETTE.gold);
+  const rating = commandRating(ui.state);
+  const mvp = mostValuableHero(ui.state);
+  panel(ctx, 340, 372, 600, 252, PALETTE.gold);
   const rows = [
     ['Turns taken', String(ui.state.turn)],
     ['Foes defeated', String(s.kills)],
     ['Heroes standing', `${heroesLeft} / 6`],
     ['Damage dealt', String(s.damageDealt)],
     ['Critical hits', String(s.crits)],
-    ['Rating', won ? (s.unitsLost === 0 ? 'S — Flawless Banner' : s.unitsLost <= 2 ? 'A — Bold Command' : 'B — Hard Won') : '—'],
+    ['Rating', `${rating.grade} — ${rating.title}`],
+    ['MVP', mvp ? mvp.name : '—'],
   ];
   rows.forEach(([label, value], i) => {
-    const y = 420 + i * 32;
-    text(ctx, label, 430, y, { size: 17, bold: true, color: PALETTE.muted });
-    text(ctx, value, 850, y, { size: 19, bold: true, align: 'right', color: '#fff6e0' });
+    const y = 402 + i * 27;
+    text(ctx, label, 380, y, { size: 16, bold: true, color: PALETTE.muted });
+    text(ctx, value, 900, y, { size: 18, bold: true, align: 'right', color: '#fff6e0' });
+  });
+  // The chronicle: turning points retold under the numbers, so the
+  // battle ends as a story instead of a spreadsheet.
+  const story = chronicleLines(ui.state, 2);
+  story.forEach((line, i) => {
+    const shown = line.length > 72 ? `${line.slice(0, 71)}…` : line;
+    text(ctx, shown, VIEW.width / 2, 598 + i * 20, {
+      size: 13.5, align: 'center', color: '#e8d9ae',
+    });
   });
   button(ctx, ui, 'play-again', 390, 640, 240, 58, 'PLAY AGAIN', { primary: true, size: 20 });
   button(ctx, ui, 'back-title', 650, 640, 240, 58, 'TITLE SCREEN', { size: 18 });
