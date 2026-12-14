@@ -92,12 +92,46 @@ Or serve the `game/` folder with any static HTTP server and open
 | `game/src/threat.js` | Danger overlay: honest enemy threat map with named foes |
 | `game/src/art.js` | Unit characters, portraits, terrain decoration |
 | `game/src/render.js` | Battlefield, HUD, title menu, banners |
-| `game/src/input.js` | Mouse/keyboard in stage coordinates |
+| `game/src/input.js` | Mouse, touch and keyboard in stage coordinates |
+| `game/src/gamepad.js` | Gamepad support speaking the keyboard's language |
+| `game/src/weather.js` | Per-map weather rules: clear, rain, ashfall |
+| `game/src/chronicle.js` | Battle chronicle, command rating, MVP |
+| `game/src/settings.js` | Remembered preferences: music, effects, reduced motion |
 | `game/src/audio.js` | Synthesized effects plus a procedural D-minor score |
 | `game/src/main.js` | Screens, turn flow, animation sequencing |
 
 Screenshots in `screenshots/` are real renders of the game
 (`?shot=hero|title|preview|victory&seed=1` stages each scene).
+
+## The systems, briefly
+
+**Lingering effects.** Abilities leave marks on the fight. Emberfall
+sets its victims Burning (damage at phase start, weather permitting),
+Flank Strike leaves the target Marked (+2 damage from every later
+hit), and Mending Light leaves the healed hero Inspired (+10 Hit,
++2 damage) and douses flames. Badges above the name plates and auras
+on the bodies show all three; the preview names them like any other
+modifier.
+
+**The commander.** The enemy does not wander. It focus-fires the hero
+it can finish, hunts the cleric and mage first, prices your counter
+and the exposure a tile leaves it in, retreats wounded raiders toward
+cover, and enrages its warlord below half health. Hovering a foe
+shows its honest intent — the same planner, read aloud.
+
+**Danger overlay (T).** Every tile the enemy phase can strike,
+computed from real movement ranges: pale orange for one foe, deep red
+with a warning mark where three or more overlap. Hovering a tile
+names the foes who threaten it.
+
+**Weather.** Each map fights under its own sky. Thornwood rain sags
+arrows (−10 Hit at range) and gutters flames; Ashen Keep ashfall
+feeds them. Fixed per map, named in every preview it touches.
+
+**Chronicle and rating.** Victory retells the battle's turning
+points from the log, grades the command against the map's par, and
+names the most valuable hero. Settings (M/N/R) persist between
+visits; a gamepad drives the whole game.
 
 ## License
 
