@@ -36,6 +36,7 @@ const CLASS_BOUNTY = {
   archer: 9,
   rogue: 7,
   berserker: 4,
+  warden: 11,
   knight: 0,
 };
 
@@ -96,6 +97,11 @@ function scoreStrike(state, foe, hero, fromX, fromY, heroes) {
   // Kills are the currency. A lethal line outranks everything except a
   // lethal line on a more valuable hero.
   if (pv.lethal) score += 55 + (CLASS_BOUNTY[hero.cls] || 0);
+  // Wraith arithmetic: a wraith hero burns out on its own clock, so
+  // non-lethal swings at it are wasted — unless it is about to expire
+  // anyway. A wraith foe, meanwhile, has nothing left to lose.
+  if (hero.wraith > 0 && !pv.lethal) score -= 18;
+  if (foe.wraith > 0) score += 14;
   // Finishing the wounded beats scratching the healthy.
   score += (1 - hero.hp / hero.maxHp) * 16;
   score += CLASS_BOUNTY[hero.cls] || 0;
@@ -110,7 +116,7 @@ function scoreStrike(state, foe, hero, fromX, fromY, heroes) {
 
   // Counterattack risk, priced against the foe's remaining health. An
   // enraged warlord simply does not care.
-  if (pv.counter && !isEnraged(foe)) {
+  if (pv.counter && !isEnraged(foe) && !(foe.wraith > 0)) {
     score -= ((pv.counter.dmg * pv.counter.hit) / 100) * 1.15;
     if (pv.counter.lethal && !pv.lethal) score -= 34;
   }

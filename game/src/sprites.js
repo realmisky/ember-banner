@@ -11,7 +11,7 @@ const CLASS_SPRITES = {
   knight: 'kael', archer: 'mira', mage: 'sylas', cleric: 'liora',
   berserker: 'bram', rogue: 'nyx', raider: 'raider',
   marksman: 'marksman', cultist: 'cultist', brute: 'ogre',
-  warlord: 'ghor',
+  warlord: 'ghor', warden: 'warden', pyreknight: 'pyreknight',
 };
 
 function loadImage(uri) {

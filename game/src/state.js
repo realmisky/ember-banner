@@ -36,6 +36,8 @@ function makeUnit(name, clsKey, side, x, y, diff) {
     moved: false,
     acted: false,
     alive: true,
+    // Ember Wraith hook: the fallen rise once, burning, for 3 phases.
+    wraith: 0, wraithUsed: false, fell: false,
     facing: side === 'player' ? 1 : -1,
     // Render-only animation offsets, in pixels from the unit's tile centre.
     ox: 0, oy: 0, flash: 0, lunge: 0, lungeX: 0, lungeY: 0, recoilX: 0, recoilY: 0, squash: 0, lean: 0, fade: 1,
@@ -58,7 +60,7 @@ export function createBattle(mapIndex = 0, difficultyIndex = 1, squadIndex = 0) 
   if (diff.extra > 0 && map.extraEnemy) foeList.push(map.extraEnemy);
   const foeNames = {
     raider: 'Ash Raider', marksman: 'Brigand Marksman', cultist: 'Hex Cultist',
-    brute: 'Ogre Brute', warlord: 'Ash Warlord', rogue: 'Ash Cutthroat',
+    brute: 'Ogre Brute', warlord: 'Ash Warlord', rogue: 'Ash Cutthroat', pyreknight: 'Pyre Knight',
   };
   for (const [cls, x, y, name] of foeList) {
     units.push(makeUnit(name || foeNames[cls] || CLASSES[cls].title, cls, 'enemy', x, y, diff));
@@ -66,6 +68,7 @@ export function createBattle(mapIndex = 0, difficultyIndex = 1, squadIndex = 0) 
 
   return {
     mapIndex, difficultyIndex, squadIndex,
+    wraithsRisen: 0,
     map,
     rows: map.rows,
     units,
@@ -73,7 +76,7 @@ export function createBattle(mapIndex = 0, difficultyIndex = 1, squadIndex = 0) 
     phase: 'player', // 'player' | 'enemy' | 'over'
     winner: null,
     weather: weatherForMap(mapIndex),
-    log: [`${map.name} — ${map.objective}`, weatherForMap(mapIndex).blurb],
+    log: [`${map.name} — ${map.objective}`, 'The fallen rise as Ember Wraiths for 3 turns. Kill them twice.', weatherForMap(mapIndex).blurb],
     stats: { damageDealt: 0, damageTaken: 0, kills: 0, unitsLost: 0, crits: 0, misses: 0 },
     mvp: null,
   };
@@ -122,6 +125,16 @@ export function beginPhase(state, side) {
     u.moved = false;
     u.acted = false;
     u.guarding = false;
+    if (u.wraith > 0 && u.wraithFresh) {
+      u.wraithFresh = false; // first phase back: full 3 on the clock
+    } else if (u.wraith > 0) {
+      u.wraith -= 1;
+      if (u.wraith === 0) {
+        u.alive = false; u.hp = 0; u.fade = 0;
+        events.push({ kind: 'wraith-out', unit: u, dmg: 0, killed: true });
+        continue;
+      }
+    }
     if (u.cooldown > 0) u.cooldown -= 1;
     if (!u.status) u.status = { burning: 0, marked: 0, inspired: 0 };
     if (u.status.burning > 0) {
@@ -129,7 +142,7 @@ export function beginPhase(state, side) {
       const burnDmg = state.weather ? state.weather.burningDamage : 3;
       u.hp = Math.max(0, u.hp - burnDmg);
       const killed = u.hp <= 0;
-      if (killed) u.alive = false;
+      if (killed) { u.alive = false; u.fell = true; }
       events.push({ kind: 'burning', unit: u, dmg: burnDmg, killed });
     }
     if (u.status.marked > 0) u.status.marked -= 1;
@@ -152,10 +165,45 @@ export function statusLabels(unit) {
   if (unit.status.marked > 0) labels.push(`Marked ${unit.status.marked}`);
   if (unit.status.inspired > 0) labels.push(`Inspired ${unit.status.inspired}`);
   if (unit.guarding) labels.push('Shieldwall');
+  if (unit.wraith > 0) labels.push(`EMBER WRAITH ${unit.wraith}`);
   return labels;
 }
 
+/**
+ * THE HOOK: every fallen fighter rises once as an Ember Wraith —
+ * same side, same tile, 40% HP, +2 ATK, +1 MOV, burning for exactly
+ * 3 of its own phases, then it burns out for good. Both armies obey
+ * it, so a kill is never the end of a unit, only a countdown.
+ * Called from checkBattleEnd so every death path (strike, counter,
+ * blast, burning) rises through one door.
+ */
+export function riseWraiths(state) {
+  const risen = [];
+  for (const u of state.units) {
+    if (u.alive || !u.fell || u.wraithUsed) continue;
+    u.wraithUsed = true;
+    u.fell = false;
+    u.wraith = 3;
+    u.wraithFresh = true;
+    u.alive = true;
+    u.hp = Math.max(6, Math.ceil(u.maxHp * 0.4));
+    u.atk += 2;
+    u.mov += 1;
+    u.status = { burning: 0, marked: 0, inspired: 0 };
+    u.guarding = false;
+    u.moved = true;
+    u.acted = true;
+    u.fade = 1;
+    u.flash = 1;
+    state.wraithsRisen = (state.wraithsRisen || 0) + 1;
+    pushLog(state, `${u.name} rises as an EMBER WRAITH — 3 turns, then ash!`);
+    risen.push(u);
+  }
+  return risen;
+}
+
 export function checkBattleEnd(state) {
+  riseWraiths(state);
   const heroes = livingUnits(state, 'player').length;
   const foes = livingUnits(state, 'enemy').length;
   if (foes === 0) { state.phase = 'over'; state.winner = 'player'; return true; }

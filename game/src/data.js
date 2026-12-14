@@ -38,6 +38,8 @@ export const ABILITIES = {
              blurb: 'Swing at every adjacent enemy at once.' },
   flank:   { name: 'Flank Strike', icon: 'FLK', cooldown: 2,
              blurb: 'Guaranteed critical if an ally stands beside your target. +4 DMG and Marks it: +2 from every hit.' },
+  rally:   { name: 'Banner Rally', icon: 'RLY', cooldown: 3,
+             blurb: 'Raise the banner: adjacent allies heal 6 and gain Inspired (+2 ATK, +10 Hit).' },
   none:    { name: '—', icon: '', cooldown: 0, blurb: '' },
 };
 
@@ -61,6 +63,9 @@ export const CLASSES = {
   rogue:     { title: 'Rogue',     hp: 25, atk: 10, def: 3, mov: 6, range: [1, 1], spd: 12, crit: 25,
                ability: 'flank', weapon: 'Twin Fangs',
                colors: { main: '#33414f', dark: '#1c242e', accent: '#52e0c8', skin: '#e8b088', hair: '#22262e' } },
+  warden:    { title: 'Banner Warden', hp: 30, atk: 10, def: 5, mov: 5, range: [1, 2], spd: 8, crit: 10,
+               ability: 'rally', weapon: 'Ember Spear & War Banner',
+               colors: { main: '#1f7a72', dark: '#124f4a', accent: '#e8b34b', skin: '#e8b088', hair: '#2e2118' } },
   // Enemy classes: same silhouettes family, ash-and-rust palette.
   raider:    { title: 'Ash Raider', hp: 28, atk: 10, def: 3, mov: 5, range: [1, 1], spd: 6, crit: 10,
                ability: 'none', weapon: 'Rusty Axe',
@@ -79,6 +84,13 @@ export const CLASSES = {
                colors: { main: '#2e2a38', dark: '#17141f', accent: '#ff4d4d', skin: '#c98a5a', hair: '#17141f' } },
 };
 
+export const CLASSES_EXTRA = {
+  pyreknight: { title: 'Pyre Knight', hp: 36, atk: 13, def: 6, mov: 4, range: [1, 1], spd: 6, crit: 15,
+               ability: 'none', weapon: 'Flaming Greatsword', scale: 1.08,
+               colors: { main: '#241c22', dark: '#120d12', accent: '#ff7a3c', skin: '#c98a5a', hair: '#ff7a3c' } },
+};
+Object.assign(CLASSES, CLASSES_EXTRA);
+
 export const SQUADS = [
   { name: 'Balanced Banner', blurb: 'Sword, bow, fire, light, axe, shadow.',
     units: [['Ser Kael', 'knight'], ['Mira', 'archer'], ['Sylas', 'mage'],
@@ -89,6 +101,9 @@ export const SQUADS = [
   { name: 'Ember Arcanum', blurb: 'Fire and arrows. Fragile, devastating.',
     units: [['Sylas', 'mage'], ['Vesper', 'mage'], ['Mira', 'archer'],
             ['Fenn', 'archer'], ['Ser Kael', 'knight'], ['Liora', 'cleric']] },
+  { name: 'Wraithguard', blurb: 'The banner-warden leads. Death is a delay, not an end.',
+    units: [['Odessa', 'warden'], ['Ser Kael', 'knight'], ['Nyx', 'rogue'],
+            ['Sylas', 'mage'], ['Mira', 'archer'], ['Liora', 'cleric']] },
 ];
 
 export const DIFFICULTIES = [
@@ -143,7 +158,7 @@ export const MAPS = [
     enemies: [
       ['raider', 10, 1], ['marksman', 11, 2], ['rogue', 10, 4, 'Ash Cutthroat'],
       ['cultist', 11, 6], ['raider', 10, 6], ['marksman', 11, 4],
-      ['brute', 10, 3], ['warlord', 11, 5, 'Mother Thorn'],
+      ['pyreknight', 10, 3, 'Pyre Knight'], ['warlord', 11, 5, 'Mother Thorn'],
     ],
     extraEnemy: ['raider', 11, 7],
   },
@@ -169,5 +184,28 @@ export const MAPS = [
       ['cultist', 11, 7], ['warlord', 11, 4, 'Vex, the Ash Warlord'],
     ],
     extraEnemy: ['brute', 11, 3],
+  },
+  {
+    name: 'Cinder Causeway',
+    blurb: 'Three bridges over cinder water. The Pyre Knight holds the middle one.',
+    objective: 'Cross the causeway — defeat the Pyre Knight!',
+    rows: [
+      '..F..BB..F..',
+      '.H...WW...H.',
+      '..R.FWWF.R..',
+      '.F...WW...F.',
+      'H....BB....H',
+      '.F...WW...F.',
+      '..R.FWWF.R..',
+      '.H...WW...H.',
+      '..F..BB..F..',
+    ],
+    playerSpawns: [[0, 2], [0, 4], [1, 3], [0, 6], [1, 5], [1, 1]],
+    enemies: [
+      ['pyreknight', 10, 4, 'Ser Cinder, Pyre Knight'], ['raider', 10, 2],
+      ['marksman', 11, 1], ['cultist', 11, 7], ['raider', 10, 6],
+      ['marksman', 11, 3], ['brute', 10, 5], ['cultist', 11, 5],
+    ],
+    extraEnemy: ['pyreknight', 11, 4, 'Second Pyre Knight'],
   },
 ];

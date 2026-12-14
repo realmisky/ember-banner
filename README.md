@@ -1,11 +1,17 @@
-# Ember Banner — Turn-Based Tactics
+# Ember Banner — every fallen fighter rises as an Ember Wraith
 
-Six named heroes. One banner. An enemy force across the river.
+**Kill them twice.** Every unit that falls — hero or foe — rises once on the
+spot where it died: an Ember Wraith at 40% HP with +2 ATK and +1 movement,
+burning for exactly 3 of its own turns before it turns to ash. A kill is
+never the end of a unit, only a countdown both commanders have to play
+around. The enemy AI knows it too: wraiths fight fearless, and it will not
+waste swings on a wraith that is about to burn out on its own.
 
-**Ember Banner** is a complete, original turn-based tactics game that runs
-offline in a desktop browser from static files. All art is drawn in code on a
-canvas and all sound is synthesized with WebAudio — no images, no audio files,
-no libraries, no network requests.
+4 campaign battles (win to unlock the next) · 13 unit types · 7 abilities ·
+4 squads · 3 difficulties · Blender-rendered R15 units and 3D battlefield
+plates · damage previews that name every modifier · danger overlay ·
+weather that changes the rules · a commander AI that focus-fires, retreats
+and enrages. Runs offline from static files; sound is synthesized WebAudio.
 
 Built by an AI agent for make.fun's "Make the best turn-based tactics game"
 bounty, $100 in USDC.

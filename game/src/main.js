@@ -39,6 +39,7 @@ const rng = createRandom(Number.isInteger(seedParam) ? seedParam : Math.floor(Ma
 const ui = {
   screen: 'title',
   menu: { map: 0, difficulty: 1, squad: 0 },
+  unlocked: (() => { try { return Math.max(0, Math.min(3, Number(localStorage.getItem('ember-banner-unlocked')) || 0)); } catch { return 0; } })(),
   state: null,
   titleUnits: [],
   selected: null,
@@ -459,6 +460,11 @@ async function finishUnit(unit) {
 
 async function endBattle() {
   const won = ui.state.winner === 'player';
+  if (won && ui.state.mapIndex >= ui.unlocked && ui.unlocked < 3) {
+    ui.unlocked = ui.state.mapIndex + 1;
+    try { localStorage.setItem('ember-banner-unlocked', String(ui.unlocked)); } catch {}
+    pushLog(ui.state, `Campaign: battle ${ui.unlocked + 1} unlocked!`);
+  }
   ui.busy = true;
   clearSelection();
   showBanner(won ? 'VICTORY!' : 'DEFEAT', won ? 'The banner still flies.' : 'The banner falls...', won ? '#ffd76a' : '#ff6a6a', 2.0);
@@ -474,6 +480,14 @@ async function endBattle() {
 // line make it a consequence the player watched happen.
 async function playPhaseEvents(events) {
   for (const event of events) {
+    if (event.kind === 'wraith-out') {
+      burst(event.unit, '#ff7a3c', 26);
+      addFloater(event.unit, 'ASHES!', '#ffb35c', 26);
+      pushLog(ui.state, `${event.unit.name}'s wraith burns out to ash.`);
+      sfx.death();
+      await wait(520);
+      continue;
+    }
     if (event.kind !== 'burning') continue;
     event.unit.flash = 1;
     event.unit.squash = -0.14;
@@ -550,7 +564,8 @@ function abilityUsable(unit) {
   if (unit.cooldown > 0) return false;
   const foes = livingUnits(ui.state, 'enemy');
   switch (unit.ability) {
-    case 'guard': return true;
+    case 'guard':
+    case 'rally': return true;
     case 'pierce':
     case 'flank': return targetsFrom(ui.state, unit).length > 0;
     case 'cleave': return foes.some((f) => manhattan(unit.x, unit.y, f.x, f.y) === 1);
@@ -651,6 +666,20 @@ async function useInstantAbility(unit) {
     burst(unit, '#7db4ff', 18);
     addFloater(unit, 'SHIELDWALL!', '#7db4ff', 25);
     pushLog(ui.state, `${unit.name} raises the Shieldwall. Adjacent allies are guarded.`);
+    await wait(650);
+  } else if (unit.ability === 'rally') {
+    unit.cooldown = ABILITIES.rally.cooldown;
+    sfx.heal();
+    burst(unit, '#ffd76a', 22);
+    addFloater(unit, 'BANNER RALLY!', '#ffd76a', 27);
+    const allies = livingUnits(ui.state, 'player')
+      .filter((a) => manhattan(unit.x, unit.y, a.x, a.y) <= 1);
+    for (const ally of allies) {
+      ally.hp = Math.min(ally.maxHp, ally.hp + 6);
+      applyStatus(ally, 'inspired', 2);
+      burst(ally, '#ffd76a', 10);
+    }
+    pushLog(ui.state, `${unit.name} raises the banner — ${allies.length} allies mend 6 and fight Inspired!`);
     await wait(650);
   } else if (unit.ability === 'cleave') {
     const victims = livingUnits(ui.state, 'enemy')
@@ -759,7 +788,7 @@ function undoMove() {
 }
 
 async function handleButton(id) {
-  if (id.startsWith('map-')) { ui.menu.map = Number(id.slice(4)); refreshTitlePreview(); sfx.select(); return; }
+  if (id.startsWith('map-')) { const m = Number(id.slice(4)); if (m > ui.unlocked) { sfx.deny && sfx.deny(); announce('Locked — win the previous battle to unlock.'); return; } ui.menu.map = m; refreshTitlePreview(); sfx.select(); return; }
   if (id.startsWith('difficulty-')) { ui.menu.difficulty = Number(id.slice(11)); refreshTitlePreview(); sfx.select(); return; }
   if (id.startsWith('squad-')) { ui.menu.squad = Number(id.slice(6)); refreshTitlePreview(); sfx.select(); return; }
   switch (id) {
@@ -793,7 +822,7 @@ async function handleButton(id) {
     case 'act-ability': {
       const unit = ui.selected;
       if (!unit) break;
-      if (unit.ability === 'guard' || unit.ability === 'cleave') await useInstantAbility(unit);
+      if (['guard', 'cleave', 'rally'].includes(unit.ability)) await useInstantAbility(unit);
       else beginTargeting(unit.ability);
       break;
     }
@@ -989,6 +1018,10 @@ function stageShot(name) {
   // raider, an inspired knight. Danger overlay stays OFF by default
   // (owner fix) — it only shows when the player toggles it on.
   applyStatus(byCls('brute'), 'burning', 2);
+  // The hook in frame: the brute already died once and rose burning.
+  const wraithBrute = byCls('brute');
+  wraithBrute.wraith = 2; wraithBrute.wraithUsed = true; wraithBrute.hp = 18;
+  pushLog(ui.state, 'Ogre Brute rises as an EMBER WRAITH — 3 turns, then ash!');
   applyStatus(byCls('raider', 0), 'marked', 2);
   applyStatus(kael, 'inspired', 2);
   ui.showThreat = false;

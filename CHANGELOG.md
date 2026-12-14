@@ -46,3 +46,8 @@
 ## v4 — Blender world plates + fair maps
 - Battlefield background is now a Blender-rendered 3D plate per map (terrain, river, bridge, village, pines), affine-aligned to the tile projection; canvas keeps overlays, units, HUD.
 - All three maps mirror-symmetric: identical cover/high ground/bridge distance both sides; enemy edge is numbers (8 vs 6), never terrain.
+
+## v5 — Ember Wraiths + campaign
+- HOOK: every fallen fighter rises once as an Ember Wraith (40% HP, +2 ATK, +1 MOV) for 3 of its own turns, then ash. Both armies; AI plays around the clock.
+- Campaign chain: 4 battles, win to unlock the next (persisted). New map Cinder Causeway (3 bridges, Blender plate, mirror-symmetric, cinder-wind weather).
+- New units: Odessa the Banner Warden (Banner Rally ability) + Pyre Knight enemy; new Wraithguard squad. 13 unit types, 7 abilities, 4 squads.

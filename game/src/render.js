@@ -886,8 +886,21 @@ function drawUnit(ctx, ui, unit) {
     }
   }
 
+  if (unit.wraith > 0) {
+    const flick = 0.75 + Math.sin(ui.time * 9 + unit.seedPhase) * 0.25;
+    ctx.beginPath();
+    ctx.ellipse(pos.x, pos.y + 5, 42 * scale, 13.5 * scale, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255,122,60,${0.85 * flick})`;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(pos.x, pos.y - 52 * scale, 36 * scale, 56 * scale, 0, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,110,40,${0.16 * flick})`;
+    ctx.fill();
+  }
   ctx.save();
   if (acted) ctx.globalAlpha = unit.fade * 0.55;
+  if (unit.wraith > 0) ctx.globalAlpha = unit.fade * 0.82;
   // Body physics, all anchored at the feet: idle breathing (slow
   // scaleY swell) + weight sway, hop/lunge squash-stretch from main.js,
   // recoil shove from hits, and a toppling fall when defeated.
@@ -1403,7 +1416,7 @@ function drawLogo(ctx, x, y) {
   });
   ctx.restore();
   hazardStripe(ctx, x - 6, y + 150, 470, 14);
-  text(ctx, 'TURN-BASED TACTICS · SIX HEROES · ONE BANNER', x, y + 186,
+  text(ctx, 'EVERY FALLEN FIGHTER RISES AS AN EMBER WRAITH', x, y + 186,
     { size: 16, bold: true, color: '#f6ecd7' });
 }
 
@@ -1437,24 +1450,26 @@ function drawTitle(ctx, ui) {
 
   // Left: battle setup.
   panel(ctx, 40, 292, 566, 400);
-  text(ctx, 'CHOOSE YOUR BATTLE', 64, 318, { size: 20, bold: true, color: '#ffd76a', font: FONT_DISPLAY });
+  text(ctx, 'CAMPAIGN — WIN TO UNLOCK THE NEXT BATTLE', 64, 318, { size: 19, bold: true, color: '#ffd76a', font: FONT_DISPLAY });
   MAPS.forEach((map, i) => {
-    const y = 338 + i * 56;
+    const y = 330 + i * 47;
     const selected = ui.menu.map === i;
-    rr(ctx, 64, y, 518, 50, 10);
+    const locked = i > (ui.unlocked || 0);
+    rr(ctx, 64, y, 518, 42, 10);
     ctx.fillStyle = selected ? 'rgba(255,138,60,0.28)' : 'rgba(55,44,84,0.8)';
     ctx.fill();
     ctx.strokeStyle = selected ? '#ffd76a' : PALETTE.panelEdgeSoft;
     ctx.lineWidth = selected ? 3 : 2;
     ctx.stroke();
-    text(ctx, `${i + 1}. ${map.name}`, 84, y + 19, { size: 18, bold: true, color: selected ? '#ffd76a' : '#fff6e0' });
-    text(ctx, map.blurb, 84, y + 40, { size: 13, color: PALETTE.muted });
-    ui.buttons.push({ id: `map-${i}`, x: 64, y, w: 518, h: 50 });
+    text(ctx, `${i + 1}. ${map.name}${locked ? '  — LOCKED' : ''}`, 84, y + 17,
+      { size: 17, bold: true, color: locked ? PALETTE.muted : selected ? '#ffd76a' : '#fff6e0' });
+    text(ctx, locked ? 'Win the previous battle to unlock.' : map.blurb, 84, y + 35,
+      { size: 12.5, color: PALETTE.muted });
+    ui.buttons.push({ id: `map-${i}`, x: 64, y, w: 518, h: 42 });
   });
-  optionRow(ctx, ui, 'difficulty', 'DIFFICULTY', DIFFICULTIES.map((d) => d.name), ui.menu.difficulty, 64, 514, 518);
-  text(ctx, DIFFICULTIES[ui.menu.difficulty].blurb, 64, 582, { size: 13, color: PALETTE.muted });
-  optionRow(ctx, ui, 'squad', 'SQUAD', SQUADS.map((s) => s.name), ui.menu.squad, 64, 600, 518);
-  text(ctx, SQUADS[ui.menu.squad].blurb, 64, 668, { size: 13, color: PALETTE.muted });
+  optionRow(ctx, ui, 'difficulty', 'DIFFICULTY', DIFFICULTIES.map((d) => d.name), ui.menu.difficulty, 64, 526, 518);
+  optionRow(ctx, ui, 'squad', 'SQUAD', ['Balanced', 'Iron Vanguard', 'Arcanum', 'Wraithguard'], ui.menu.squad, 64, 592, 518);
+  text(ctx, SQUADS[ui.menu.squad].blurb, 64, 660, { size: 13, color: PALETTE.muted });
 
   // Right: roster with stat bars.
   panel(ctx, 630, 40, 610, 470);
@@ -1492,8 +1507,8 @@ function drawTitle(ctx, ui) {
     text(ctx, v, 812, 562 + i * 19, { size: 14, color: PALETTE.text });
   });
 
-  button(ctx, ui, 'start-battle', 40, 706, 566, 62, 'START BATTLE', { primary: true, size: 26, sub: 'Rout the enemy force!' });
-  text(ctx, 'Cover, high ground and flanking decide every strike. The preview never lies.',
+  button(ctx, ui, 'start-battle', 40, 706, 566, 62, 'START BATTLE', { primary: true, size: 26, sub: 'Kill them twice — wraiths burn for 3 turns!' });
+  text(ctx, '4 battles · 13 unit types · 7 abilities · every kill rises once as a wraith.',
     935, 716, { size: 14, align: 'center', color: '#e8d9ae' });
 }
 
@@ -1574,6 +1589,8 @@ function drawHelp(ctx, ui) {
     ['M / N / R', 'Music, effects, reduced motion. Remembered.'],
     ['Gamepad', 'D-pad cursor, A confirm, B back, Y danger.'],
     ['', ''],
+    ['EMBER WRAITH', 'Every fallen fighter rises once: 40% HP, +2 ATK, +1 MOV,'],
+    ['', 'for 3 of its own turns — then ash. Both armies. Kill twice.'],
     ['BURNING', 'Emberfall survivors burn at their phase start.'],
     ['MARKED', 'Flank Strike calls a target: +2 damage from every hit.'],
     ['INSPIRED', 'Mending Light blesses: +2 ATK, +10 Hit, douses flames.'],

@@ -217,7 +217,7 @@ export function resolveStrike(state, attacker, defender, preview, rng) {
   const dmg = crit ? Math.ceil(preview.dmg * 1.6) : preview.dmg;
   defender.hp = Math.max(0, defender.hp - dmg);
   const killed = defender.hp <= 0;
-  if (killed) defender.alive = false;
+  if (killed) { defender.alive = false; defender.fell = true; }
   return { hit: true, crit, dmg, killed, missReason: null };
 }
 

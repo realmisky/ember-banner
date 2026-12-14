@@ -5,7 +5,7 @@
 // unit sprites. Canvas keeps only selection/danger overlays, units, HUD.
 import { PLATE_DATA } from './plates-data.js';
 
-const cache = [null, null, null];
+const cache = [null, null, null, null];
 
 export function plateImage(mapIndex) {
   const uri = PLATE_DATA[mapIndex];

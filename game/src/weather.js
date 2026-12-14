@@ -36,6 +36,14 @@ export const WEATHERS = [
     burningDamage: 4,
     fireBonus: 2,
   },
+  {
+    id: 'cinderwind',
+    name: 'Cinder wind',
+    blurb: 'Hot wind off the causeway. Flames roar; arrows ride the gusts.',
+    rangedHit: 5,
+    burningDamage: 5,
+    fireBonus: 2,
+  },
 ];
 
 export function weatherForMap(mapIndex) {
