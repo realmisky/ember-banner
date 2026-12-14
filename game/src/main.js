@@ -986,11 +986,12 @@ function stageShot(name) {
   place(byCls('warlord'), 10, 5, 44);
   kael.guarding = true;
   // The new systems, visible in frame: a burning brute, a marked
-  // raider, an inspired knight, and the danger overlay switched on.
+  // raider, an inspired knight. Danger overlay stays OFF by default
+  // (owner fix) — it only shows when the player toggles it on.
   applyStatus(byCls('brute'), 'burning', 2);
   applyStatus(byCls('raider', 0), 'marked', 2);
   applyStatus(kael, 'inspired', 2);
-  ui.showThreat = true;
+  ui.showThreat = false;
   refreshThreat();
 
   if (name === 'preview') {

@@ -659,17 +659,10 @@ function drawBoard(ctx, ui) {
         river.addColorStop(0, rc[0]); river.addColorStop(1, rc[1]);
         ctx.fillStyle = river;
       } else {
-        // Every tile is lit, not flat: warm light pools toward the
-        // upper-right sun, the far corner falls into shade, and back
-        // rows sit a touch dimmer than front rows (one camera, depth).
-        const lit = ctx.createLinearGradient(tc.x - 46, tc.y + 24, tc.x + 46, tc.y - 24);
-        lit.addColorStop(0, 'rgba(16,26,14,0.20)');
-        lit.addColorStop(0.55, 'rgba(255,255,255,0)');
-        lit.addColorStop(1, 'rgba(255,206,140,0.16)');
+        // Tiles do NOT glow by default (owner fix): flat terrain fill
+        // only. Light-up is reserved for selection range overlays and
+        // the toggled danger overlay in drawOverlayRow.
         ctx.fillStyle = fills[ch][(gx + gy) % 2];
-        ctx.fill();
-        tilePolygon(ctx, gx, gy, terr.elev);
-        ctx.fillStyle = lit;
       }
       ctx.fill();
       // Ground texture clipped inside the tile: grass flecks, dirt
@@ -785,10 +778,11 @@ function drawOverlayRow(ctx, ui, gy) {
       }
     }
   }
+  // Range tiles light up ONLY while a unit is selected (owner fix).
   for (let gx = 0; gx < BOARD.cols; gx++) {
     const k = key(gx, gy);
-    const inMove = ui.moveTiles && ui.moveTiles.has(k);
-    const inAttack = ui.attackTiles && ui.attackTiles.has(k);
+    const inMove = ui.selected && ui.moveTiles && ui.moveTiles.has(k);
+    const inAttack = ui.selected && ui.attackTiles && ui.attackTiles.has(k);
     if (!inMove && !inAttack) continue;
     const terr = terrainAt(state, gx, gy);
     insetTilePath(ctx, gx, gy, terr.elev, 0.06);
