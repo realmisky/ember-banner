@@ -209,7 +209,7 @@ function hpBar(ctx, x, y, w, unit, h = 9) {
   ctx.fillStyle = 'rgba(10,6,20,0.8)'; ctx.fill();
   if (frac > 0) {
     rr(ctx, x + 1, y + 1, Math.max(4, (w - 2) * frac), h - 2, (h - 2) / 2);
-    ctx.fillStyle = frac > 0.5 ? '#52e08a' : frac > 0.25 ? '#ffd76a' : '#ff4d4d';
+    ctx.fillStyle = frac > 0.5 ? '#4ade80' : frac > 0.25 ? '#fbbf24' : '#f87171';
     ctx.fill();
   }
 }
@@ -319,7 +319,7 @@ function weaponChip(ctx, wtype, cx, cy, size = 26) {
 // ---------------------------------------------------------------------------
 function drawBackdrop(ctx, t, ui) {
   const plate = plateImage(plateMapIndex(ui));
-  if (plate) { ctx.drawImage(plate, 0, 0, VIEW.width, VIEW.height); return; }
+  if (plate) { ctx.save(); ctx.filter='saturate(0.66) contrast(0.92) brightness(1.04)'; ctx.drawImage(plate,0,0,VIEW.width,VIEW.height); ctx.restore(); ctx.fillStyle='rgba(255,214,170,0.07)'; ctx.fillRect(0,0,VIEW.width,VIEW.height); return; }
   const w = worldOf(ui);
   const horizon = 132;
   const grad = ctx.createLinearGradient(0, 0, 0, horizon + 90);
@@ -905,14 +905,14 @@ function drawOverlayRow(ctx, ui, gy) {
     if (!inMove && !inAttack) continue;
     const terr = terrainAt(state, gx, gy);
     insetTilePath(ctx, gx, gy, terr.elev, 0.06);
-    ctx.fillStyle = inMove ? 'rgba(63,140,255,0.24)' : 'rgba(255,77,77,0.15)';
+    ctx.fillStyle = inMove ? 'rgba(96,165,250,0.16)' : 'rgba(248,113,113,0.10)';
     ctx.fill();
-    ctx.strokeStyle = inMove ? 'rgba(150,200,255,0.85)' : 'rgba(255,140,140,0.55)';
+    ctx.strokeStyle = inMove ? 'rgba(191,219,254,0.55)' : 'rgba(254,202,202,0.40)';
     ctx.lineWidth = inMove ? 2 : 1.5;
     ctx.stroke();
     const c = tileCenter(gx, gy, terr.elev);
     ctx.beginPath();
-    ctx.arc(c.x, c.y + 13, inMove ? 4 : 3.2, 0, Math.PI * 2);
+    ctx.arc(c.x, c.y + 13, inMove ? 2.6 : 2.2, 0, Math.PI * 2);
     ctx.fillStyle = inMove ? '#d6e9ff' : '#ffd2d2';
     ctx.fill();
   }
@@ -960,7 +960,7 @@ function drawUnit(ctx, ui, unit) {
   // Side ring on the ground plane.
   ctx.beginPath();
   ctx.ellipse(pos.x, pos.y + 5, 36 * scale, 11.5 * scale, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = unit.side === 'player' ? 'rgba(125,180,255,0.9)' : 'rgba(255,110,110,0.9)';
+  ctx.strokeStyle = unit.side === 'player' ? 'rgba(147,197,253,0.75)' : 'rgba(252,165,165,0.75)';
   ctx.lineWidth = ui.selected === unit ? 4 : 2.5;
   ctx.stroke();
   if (ui.selected === unit) {
@@ -1213,8 +1213,8 @@ function drawTelegraphs(ctx, ui) {
     insetTilePath(ctx, intent.tx, intent.ty, terr ? terr.elev : 0, 0.03);
     ctx.fillStyle = `rgba(255,45,35,${0.16 + pulse * 0.14})`;
     ctx.fill();
-    ctx.strokeStyle = '#ff2d23'; ctx.lineWidth = 4 + pulse * 2.4; ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,45,35,0.92)'; ctx.lineWidth = 6;
+    ctx.strokeStyle = '#e5484d'; ctx.lineWidth = 2.6 + pulse * 1.4; ctx.stroke();
+    ctx.strokeStyle = 'rgba(229,72,77,0.80)'; ctx.lineWidth = 3.6;
     ctx.beginPath();
     ctx.moveTo(tc.x - 30, tc.y - 15); ctx.lineTo(tc.x + 30, tc.y + 15);
     ctx.moveTo(tc.x + 30, tc.y - 15); ctx.lineTo(tc.x - 30, tc.y + 15);
@@ -1227,15 +1227,15 @@ function drawTelegraphs(ctx, ui) {
       ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(end.x, end.y); ctx.stroke();
       ctx.setLineDash([]);
     };
-    shaft(15, 'rgba(23,18,33,0.92)');
-    shaft(9.5, '#ff2d23');
-    shaft(4.5, 'rgba(255,246,224,0.95)', [13, 17], -ui.time * 72);
+    shaft(10, 'rgba(23,18,33,0.85)');
+    shaft(6, '#e5484d');
+    shaft(2.6, 'rgba(255,246,224,0.85)', [10, 16], -ui.time * 56);
     // Origin disc on the foe + big pulsing arrowhead on the target.
     ctx.beginPath(); ctx.arc(from.x, from.y, 11, 0, Math.PI * 2);
-    ctx.fillStyle = '#ff2d23'; ctx.fill();
-    ctx.strokeStyle = '#171221'; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.fillStyle = '#e5484d'; ctx.fill();
+    ctx.strokeStyle = '#171221'; ctx.lineWidth = 2.2; ctx.stroke();
     text(ctx, '!', from.x, from.y + 0.5, { size: 15, bold: true, align: 'center', color: '#fff6e0' });
-    const ah = 26 + pulse * 6, aw = 17 + pulse * 3;
+    const ah = 20 + pulse * 4, aw = 13 + pulse * 2;
     const tip = { x: to.x - ux * 2, y: to.y - uy * 2 };
     const base = { x: tip.x - ux * ah, y: tip.y - uy * ah };
     ctx.beginPath();
@@ -1243,8 +1243,8 @@ function drawTelegraphs(ctx, ui) {
     ctx.lineTo(base.x - uy * aw, base.y + ux * aw);
     ctx.lineTo(base.x + uy * aw, base.y - ux * aw);
     ctx.closePath();
-    ctx.fillStyle = '#ff2d23'; ctx.fill();
-    ctx.strokeStyle = '#171221'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = '#e5484d'; ctx.fill();
+    ctx.strokeStyle = '#171221'; ctx.lineWidth = 2.4; ctx.stroke();
     // Damage chip riding the arrow: weapon icon + big -N on a dark pill.
     const tags = [];
     if (intent.lethal) tags.push('LETHAL');
