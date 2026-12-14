@@ -22,6 +22,9 @@ import { loadSettings, toggleSetting, settingsSummary } from './settings.js';
 import { downloadBattleLog } from './exportlog.js';
 import { sfx, setMuted, isMuted, startMusic, setMusicMode, stopMusic } from './audio.js';
 import { installSprites } from './sprites.js';
+import {
+  easeInOut, easeOutCubic, easeInQuad, hopArc, hopSquash, springDecay,
+} from './motion.js';
 
 installSprites();
 
@@ -222,11 +225,12 @@ async function animateMove(unit, path) {
     sfx.move();
     const hop = reduced ? 4 : 17;
     await tween(reduced ? 90 : 185, (t) => {
-      // Ease out of the crouch, ease into the landing.
-      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      // Ease out of the crouch, ease into the landing; the hop arc
+      // hangs at the top, the squash profile stretches then compresses.
+      const e = easeInOut(t);
       unit.ox = (to.x - from.x) * e;
-      unit.oy = (to.y - from.y) * e - Math.sin(t * Math.PI) * hop;
-      unit.squash = Math.sin(t * Math.PI) * 0.13 - (t > 0.86 ? (t - 0.86) * 1.5 : 0);
+      unit.oy = (to.y - from.y) * e - hopArc(t) * hop;
+      unit.squash = hopSquash(t);
     });
     unit.x = step.x;
     unit.y = step.y;
@@ -254,14 +258,14 @@ async function animateStrike(attacker, defender, kind) {
     const ux = (dx / len) * reach, uy = (dy / len) * reach;
     attacker.lean = attacker.facing * 0.1;
     await tween(reduced ? 60 : 110, (t) => {
-      const e = t * t;
+      const e = easeInQuad(t);
       attacker.lungeX = -ux * 0.32 * e;
       attacker.lungeY = -uy * 0.32 * e + e * 3;
       attacker.squash = -0.1 * e;
     });
     sfx.sword();
     await tween(reduced ? 70 : 120, (t) => {
-      const e = 1 - Math.pow(1 - t, 3); // fast out of the wind-up
+      const e = easeOutCubic(t); // fast out of the wind-up
       attacker.lungeX = ux * e - ux * 0.32 * (1 - e);
       attacker.lungeY = uy * e - Math.sin(t * Math.PI) * 7;
       attacker.squash = 0.12 * Math.sin(t * Math.PI);
@@ -1036,11 +1040,11 @@ function frame(now) {
       // Springs: squash and recoil decay with a slight overshoot feel
       // via fast exponential settle; the body never snaps rigidly.
       if (ui.movingUnitId !== unit.id && ui.attackingUnitId !== unit.id) {
-        unit.squash = (unit.squash || 0) * Math.pow(0.0001, dt);
+        unit.squash = (unit.squash || 0) * springDecay(0.0001, dt);
         if (Math.abs(unit.squash) < 0.004) unit.squash = 0;
       }
-      unit.recoilX = (unit.recoilX || 0) * Math.pow(0.00005, dt);
-      unit.recoilY = (unit.recoilY || 0) * Math.pow(0.00005, dt);
+      unit.recoilX = (unit.recoilX || 0) * springDecay(0.00005, dt);
+      unit.recoilY = (unit.recoilY || 0) * springDecay(0.00005, dt);
       if (!unit.alive && unit.fade > 0) unit.fade = Math.max(0, unit.fade - dt * 0.55);
     }
   }
