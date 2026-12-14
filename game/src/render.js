@@ -10,6 +10,7 @@ import { terrainAt, terrainCharAt, turnOrder, livingUnits, statusLabels } from '
 import { drawUnitBody, drawPortrait } from './art.js';
 import { key } from './rules.js';
 import { chronicleLines, commandRating, mostValuableHero } from './chronicle.js';
+import { plateImage, plateMapIndex } from './plates.js';
 
 const TILE_FILL = {
   '.': ['#5d9a4e', '#548c46'], '=': ['#b09a6d', '#a38c60'], F: ['#477d42', '#3f703b'],
@@ -217,6 +218,8 @@ function hpBar(ctx, x, y, w, unit, h = 9) {
 // Battlefield
 // ---------------------------------------------------------------------------
 function drawBackdrop(ctx, t, ui) {
+  const plate = plateImage(plateMapIndex(ui));
+  if (plate) { ctx.drawImage(plate, 0, 0, VIEW.width, VIEW.height); return; }
   const w = worldOf(ui);
   const horizon = 132;
   const grad = ctx.createLinearGradient(0, 0, 0, horizon + 90);
@@ -573,6 +576,18 @@ function drawTileDecor(ctx, ui, ch, gx, gy) {
 
 function drawBoard(ctx, ui) {
   const { state } = ui;
+  if (plateImage(state.mapIndex)) {
+    // Blender plate carries terrain/world; canvas adds overlays + units.
+    for (let gy = 0; gy < BOARD.rows; gy++) {
+      drawOverlayRow(ctx, ui, gy);
+      const rowUnits = state.units
+        .filter((u) => u.y === gy && (u.alive || u.fade > 0))
+        .sort((a, b) => a.x - b.x);
+      for (const unit of rowUnits) drawUnit(ctx, ui, unit);
+    }
+    drawUnitPlates(ctx, ui);
+    return;
+  }
   const w = worldOf(ui);
   const fills = tileFills(ui);
   // True board parallelogram (shear included) + a grass apron around it.

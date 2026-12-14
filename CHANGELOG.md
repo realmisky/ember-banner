@@ -42,3 +42,7 @@
 - Abilities: Shieldwall, Piercing Shot, Emberfall, Mending Light,
   Whirlwind, Flank Strike. Turn-order bar, minimap, battle log.
 - All art drawn in code; all sound synthesized; English throughout.
+
+## v4 — Blender world plates + fair maps
+- Battlefield background is now a Blender-rendered 3D plate per map (terrain, river, bridge, village, pines), affine-aligned to the tile projection; canvas keeps overlays, units, HUD.
+- All three maps mirror-symmetric: identical cover/high ground/bridge distance both sides; enemy edge is numbers (8 vs 6), never terrain.

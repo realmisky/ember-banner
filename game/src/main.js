@@ -957,8 +957,8 @@ function stageShot(name) {
   ];
 
   if (name === 'victory') {
-    place(kael, 7, 3, 26); place(mira, 5, 2, 24); place(sylas, 5, 5, 18);
-    place(liora, 6, 4, 26); place(bram, 8, 5, 30); place(nyx, 8, 2, 21);
+    place(kael, 7, 4, 26); place(mira, 5, 4, 24); place(sylas, 4, 3, 18);
+    place(liora, 6, 4, 26); place(bram, 8, 5, 30); place(nyx, 8, 3, 21);
     for (const foe of foes) { foe.alive = false; foe.hp = 0; foe.fade = 0; }
     Object.assign(ui.state.stats, { kills: 8, damageDealt: 164, crits: 4, unitsLost: 0 });
     ui.state.phase = 'over';
@@ -969,16 +969,16 @@ function stageShot(name) {
   }
 
   // Mid-battle at the ford: heroes across the bridge, enemy force in frame.
-  place(kael, 6, 3, 29);            // on the bridge
-  place(mira, 4, 3, 24);
-  place(sylas, 3, 2, 22);
+  place(kael, 6, 4, 29);            // on the bridge
+  place(mira, 4, 4, 24);
+  place(sylas, 3, 3, 22);
   place(liora, 2, 5, 26);
-  place(bram, 3, 4, 33);
-  place(nyx, 5, 4, 25);
+  place(bram, 3, 5, 33);
+  place(nyx, 4, 5, 25);
   const byCls = (cls, n = 0) => foes.filter((f) => f.cls === cls)[n];
-  place(byCls('raider', 0), 7, 3, 19);
+  place(byCls('raider', 0), 7, 4, 19);
   place(byCls('marksman', 0), 9, 2, 22);
-  place(byCls('raider', 1), 7, 5, 28);
+  place(byCls('raider', 1), 7, 6, 28);
   place(byCls('cultist'), 10, 6, 21);
   place(byCls('brute'), 8, 4, 38);
   place(byCls('marksman', 1), 11, 2, 15);
@@ -998,13 +998,14 @@ function stageShot(name) {
     selectUnit(kael, { silent: true });
     openPreview(kael, byCls('raider', 0));
     ui.moveTiles = null; ui.attackTiles = null; ui.targetable = null;
-    ui.hover = { gx: 7, gy: 3 };
+    ui.hover = { gx: 7, gy: 4 };
     ui.hoverUnit = byCls('raider', 0);
   } else { // hero
     selectUnit(mira, { silent: true });
-    ui.hover = { gx: 4, gy: 3 };
+    ui.attackTiles = null; // hero frame: move range only, tiles stay calm
+    ui.hover = { gx: 4, gy: 4 };
     ui.hoverUnit = mira;
-    const node = ui.moveTiles.get(key(6, 3)) || ui.moveTiles.get(key(5, 3));
+    const node = ui.moveTiles.get(key(6, 4)) || ui.moveTiles.get(key(5, 4));
     ui.pathPreview = node ? pathTo(node) : null;
   }
 }
