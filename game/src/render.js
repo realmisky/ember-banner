@@ -214,6 +214,106 @@ function hpBar(ctx, x, y, w, unit, h = 9) {
   }
 }
 
+/**
+ * Weapon-triangle icon as a DRAWN SHAPE (v7: letters alone were invisible).
+ * Centred on (cx,cy), roughly `s` px tall, diagonal so the silhouette reads
+ * at thumbnail size. Types: sword/axe/spear (triangle), bow/magic (ranged
+ * pair), mace/dagger/club (neutral). Dark under-stroke keeps it legible on
+ * any plate colour.
+ */
+function drawWeaponIcon(ctx, wtype, cx, cy, s, color = '#ffd76a') {
+  const u = s / 24; // design grid: 24 units tall
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(u, u);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const ink = '#171221';
+  const blade = '#eef3fb';
+  const wood = '#a8763e';
+  const line = (pts, w, col) => {
+    ctx.strokeStyle = col; ctx.lineWidth = w;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  };
+  const poly = (pts, fill) => {
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = ink; ctx.lineWidth = 1.6; ctx.stroke();
+  };
+  if (wtype === 'sword') {
+    poly([[9, -11], [11.5, -8.5], [-2, 5], [-5, 2]], blade); // blade to upper-right
+    line([[-7.5, -0.5], [0.5, 7.5]], 3.4, color); // crossguard
+    line([[-4, 4], [-8.5, 8.5]], 3.6, wood); // grip
+    ctx.beginPath(); ctx.arc(-9.5, 9.5, 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1.4; ctx.stroke();
+  } else if (wtype === 'axe') {
+    line([[-8, 10], [6, -8]], 3.8, wood); // haft
+    // Crescent head on the upper-right of the haft.
+    ctx.beginPath();
+    ctx.moveTo(1, -11);
+    ctx.quadraticCurveTo(13, -8, 11.5, 2);
+    ctx.quadraticCurveTo(7, -2.5, 2.5, -1.5);
+    ctx.closePath();
+    ctx.fillStyle = blade; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1.7; ctx.stroke();
+    line([[2, -8], [8.5, -3]], 2, color);
+  } else if (wtype === 'spear') {
+    line([[-9, 11], [5, -5]], 3.4, wood); // long shaft
+    poly([[11, -11.5], [8.5, -2], [2.5, -5.5]], blade); // leaf tip
+    line([[3.5, -3], [7, 1.5]], 2.6, '#ff5a4d'); // tassel
+    line([[1.5, -1], [4, 4]], 2.2, '#ff5a4d');
+  } else if (wtype === 'bow') {
+    ctx.rotate(-0.55); // diagonal bow: vertical arc+string read as "3"
+    ctx.beginPath();
+    ctx.arc(-3, 0, 11, -Math.PI * 0.62, Math.PI * 0.62);
+    ctx.strokeStyle = ink; ctx.lineWidth = 5; ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-3, 0, 11, -Math.PI * 0.62, Math.PI * 0.62);
+    ctx.strokeStyle = wood; ctx.lineWidth = 3.2; ctx.stroke();
+    line([[4.5, -9.5], [4.5, 9.5]], 1.5, '#f6ecd7'); // string
+    line([[-7, 0], [9, 0]], 2.4, color); // arrow
+    poly([[12.5, 0], [7.5, -3], [7.5, 3]], blade);
+    poly([[-7, 0], [-11, -3.4], [-9.5, 0], [-11, 3.4]], '#ff5a4d'); // fletching
+  } else if (wtype === 'magic') {
+    line([[-7, 11], [3, -4]], 3.6, wood); // staff
+    const orb = ctx.createRadialGradient(5, -7, 1, 5, -7, 7.5);
+    orb.addColorStop(0, '#fff3c4'); orb.addColorStop(0.5, '#ff8a3c'); orb.addColorStop(1, '#c93b2e');
+    ctx.beginPath(); ctx.arc(5, -7, 6.4, 0, Math.PI * 2);
+    ctx.fillStyle = orb; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1.6; ctx.stroke();
+    // Four-point sparkle beside the orb.
+    poly([[11, -13], [12.2, -9.8], [15, -8.6], [12.2, -7.4], [11, -4.4], [9.8, -7.4], [7, -8.6], [9.8, -9.8]], color);
+  } else if (wtype === 'mace') {
+    line([[-8, 10], [2, 0]], 3.8, wood);
+    ctx.beginPath(); ctx.arc(5.5, -4.5, 6.2, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1.7; ctx.stroke();
+    for (const [dx, dy] of [[0, -8.5], [6, -6], [8, 1], [-6, -6], [-7.5, 1.5], [2, -9.5]]) {
+      line([[5.5 + dx * 0.55, -4.5 + dy * 0.55], [5.5 + dx, -4.5 + dy]], 2.4, blade);
+    }
+  } else if (wtype === 'dagger') {
+    poly([[8, -10], [10, -7], [-1, 4], [-4, 1]], blade);
+    line([[-6, -1], [1, 6]], 3, color);
+    line([[-3.5, 3.5], [-7, 7]], 3.4, '#33414f');
+    ctx.beginPath(); ctx.arc(-8, 8, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#52e0c8'; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = 1.3; ctx.stroke();
+  } else { // club (neutral brute)
+    poly([[-9, 10], [-3, 4], [3, -9], [9, -11], [11, -5], [5, 6], [-2, 11]], wood);
+    line([[1, -6], [7, -8]], 2, ink);
+    line([[-1, 0], [5, -2]], 2, ink);
+  }
+  ctx.restore();
+}
+
+/** Dark chip with a weapon icon inside — the unit-plate matchup marker. */
+function weaponChip(ctx, wtype, cx, cy, size = 26) {
+  rr(ctx, cx - size / 2, cy - size / 2, size, size, 7);
+  ctx.fillStyle = 'rgba(18,12,32,0.92)'; ctx.fill();
+  ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 2; ctx.stroke();
+  drawWeaponIcon(ctx, wtype, cx, cy, size - 5);
+}
+
 // ---------------------------------------------------------------------------
 // Battlefield
 // ---------------------------------------------------------------------------
@@ -586,6 +686,8 @@ function drawBoard(ctx, ui) {
       for (const unit of rowUnits) drawUnit(ctx, ui, unit);
     }
     drawUnitPlates(ctx, ui);
+    drawBannerPoints(ctx, ui);
+    drawTelegraphs(ctx, ui);
     return;
   }
   const w = worldOf(ui);
@@ -745,8 +847,10 @@ function drawBoard(ctx, ui) {
       .sort((a, b) => a.x - b.x);
     for (const unit of rowUnits) drawUnit(ctx, ui, unit);
   }
-  // Name plates last, topmost: no body ever covers another unit's plate.
+  // Plates, then mechanism layer (banner flags, telegraph arrows) topmost.
   drawUnitPlates(ctx, ui);
+  drawBannerPoints(ctx, ui);
+  drawTelegraphs(ctx, ui);
 }
 
 function insetTilePath(ctx, gx, gy, elev, inset) {
@@ -944,62 +1048,231 @@ function drawUnit(ctx, ui, unit) {
 }
 
 /**
- * Name + HP plates, laid out as one set so clusters never collide:
- * priority units (selected / hovered / heroes) claim their slot first,
- * others stagger upward in lanes; crowded non-selected enemies collapse
- * to an HP bar with status dots. Selected/hovered always show in full.
+ * Unit plates, v7: HP bar + a big drawn weapon-icon chip (the triangle
+ * type, readable at thumbnail size — v6's 9.5px letters were not).
+ * Name only for selected/hover. Telegraphs and banner points are drawn
+ * by drawTelegraphs/drawBannerPoints AFTER the plates so their arrows
+ * and chips are never buried under a body or a nameplate.
  */
 function drawUnitPlates(ctx, ui) {
-  // CLEAN v6 (game-ui-ux + art-direction critique gate): no nameplate pile.
-  // Every unit: small HP bar + weapon-type letter chip (icon+label, not
-  // color alone). Name only for selected/hover. Telegraph intent for foes.
-  const WTYPE={sword:'SW',axe:'AX',spear:'SP',bow:'BW',magic:'MG',mace:'MC',dagger:'DG',club:'CL'};
-  for (const unit of ui.state.units.filter(u=>u.alive)) {
-    const pos=unitScreenPos(ui.state,unit);
-    const scale=(CLASSES[unit.cls].scale||1)*depthScale(unit);
-    const y=pos.y-132*scale;
-    ctx.save(); ctx.globalAlpha=unit.fade;
-    const focus=ui.selected===unit||ui.hoverUnit===unit;
-    if(focus){
-      ctx.font=`700 14px ${FONT}`; const w=Math.max(84,ctx.measureText(unit.name).width+24);
-      rr(ctx,pos.x-w/2,y-30,w,24,8); ctx.fillStyle='rgba(18,12,32,0.92)'; ctx.fill();
-      ctx.strokeStyle='#ffd76a'; ctx.lineWidth=2; ctx.stroke();
-      text(ctx,unit.name,pos.x,y-18,{size:14,bold:true,align:'center'});
-      const b=Math.sin(ui.time*6)*3;
-      ctx.beginPath(); ctx.moveTo(pos.x-9,y-38+b); ctx.lineTo(pos.x+9,y-38+b); ctx.lineTo(pos.x,y-27+b); ctx.closePath();
-      ctx.fillStyle='#ffd76a'; ctx.fill();
+  for (const unit of ui.state.units.filter((u) => u.alive)) {
+    const pos = unitScreenPos(ui.state, unit);
+    const scale = (CLASSES[unit.cls].scale || 1) * depthScale(unit);
+    const y = pos.y - 132 * scale;
+    ctx.save(); ctx.globalAlpha = unit.fade;
+    const focus = ui.selected === unit || ui.hoverUnit === unit;
+    if (focus) {
+      ctx.font = `700 14px ${FONT}`;
+      const w = Math.max(84, ctx.measureText(unit.name).width + 24);
+      rr(ctx, pos.x - w / 2, y - 34, w, 24, 8);
+      ctx.fillStyle = 'rgba(18,12,32,0.92)'; ctx.fill();
+      ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 2; ctx.stroke();
+      text(ctx, unit.name, pos.x, y - 22, { size: 14, bold: true, align: 'center' });
+      const b = Math.sin(ui.time * 6) * 3;
+      ctx.beginPath();
+      ctx.moveTo(pos.x - 9, y - 42 + b); ctx.lineTo(pos.x + 9, y - 42 + b);
+      ctx.lineTo(pos.x, y - 31 + b); ctx.closePath();
+      ctx.fillStyle = '#ffd76a'; ctx.fill();
     }
-    // HP bar 54px, side-colored edge
-    rr(ctx,pos.x-28,y-8,56,11,5); ctx.fillStyle='rgba(18,12,32,0.88)'; ctx.fill();
-    ctx.strokeStyle=unit.side==='player'?'#7db4ff':'#ff8a8a'; ctx.lineWidth=1.4; ctx.stroke();
-    hpBar(ctx,pos.x-25,y-5.5,50,unit,6);
-    const wt=WTYPE[CLASSES[unit.cls].wtype]||'';
-    if(wt){ rr(ctx,pos.x+30,y-10,24,15,4); ctx.fillStyle='rgba(18,12,32,0.88)'; ctx.fill();
-      ctx.strokeStyle='rgba(232,179,75,0.8)'; ctx.lineWidth=1.2; ctx.stroke();
-      text(ctx,wt,pos.x+42,y-2.5,{size:9.5,bold:true,align:'center',color:'#ffd76a'}); }
-    if(unit.wraith>0) text(ctx,`WRAITH ${unit.wraith}`,pos.x,y+12,{size:10,bold:true,align:'center',color:'#ff9a5c'});
-    // Exact telegraph (Into the Breach): arrow to intent tile + damage
-    const intent=(ui.state.intents||[]).find(i=>i.unitId===unit.id);
-    if(intent&&intent.kind==='attack'&&unit.side==='enemy'&&ui.state.phase==='player'){
-      const tc=tileCenter(intent.tx,intent.ty,0);
-      ctx.strokeStyle='rgba(255,77,77,0.9)'; ctx.lineWidth=3; ctx.setLineDash([7,5]);
-      ctx.beginPath(); ctx.moveTo(pos.x,pos.y-70*scale); ctx.lineTo(tc.x,tc.y-8); ctx.stroke(); ctx.setLineDash([]);
-      ctx.beginPath(); ctx.arc(tc.x,tc.y,13,0,Math.PI*2); ctx.strokeStyle='#ff4d4d'; ctx.lineWidth=3; ctx.stroke();
-      rr(ctx,tc.x-22,tc.y-38,44,20,6); ctx.fillStyle='rgba(60,10,16,0.92)'; ctx.fill();
-      text(ctx,`-${intent.dmg}`,tc.x,tc.y-28,{size:13,bold:true,align:'center',color:'#ffb0b0'});
+    // HP bar 60px, side-colored edge, weapon chip welded to its right end.
+    rr(ctx, pos.x - 44, y - 9, 62, 13, 6);
+    ctx.fillStyle = 'rgba(18,12,32,0.9)'; ctx.fill();
+    ctx.strokeStyle = unit.side === 'player' ? '#7db4ff' : '#ff8a8a';
+    ctx.lineWidth = 1.8; ctx.stroke();
+    hpBar(ctx, pos.x - 41, y - 6, 56, unit, 7);
+    weaponChip(ctx, unit.wtype || CLASSES[unit.cls].wtype, pos.x + 33, y - 2.5, 27);
+    if (unit.wraith > 0) {
+      text(ctx, `WRAITH ${unit.wraith}`, pos.x, y + 14,
+        { size: 11, bold: true, align: 'center', color: '#ff9a5c' });
     }
     ctx.restore();
   }
-  // Banner points (Advance Wars capture): flag + owner color + label
-  for(const bp of (ui.state.bannerPoints||[])){
-    const tc=tileCenter(bp.x,bp.y,0);
+}
+
+/**
+ * Banner points (Advance Wars capture), v7 unmissable: glowing flag pole
+ * at the tile's left edge (never behind the unit standing on it), waving
+ * owner-coloured flag, pulsing ground ring, and a label chip naming the
+ * state — CAPTURE / CAPTURING / YOURS / ENEMY — plus hold pips.
+ */
+function drawBannerPoints(ctx, ui) {
+  const { state } = ui;
+  for (const bp of state.bannerPoints || []) {
+    const terr = terrainAt(state, bp.x, bp.y);
+    const tc = tileCenter(bp.x, bp.y, terr ? terr.elev : 0);
+    const holder = state.units.find((u) => u.alive && u.x === bp.x && u.y === bp.y);
+    const capturing = holder && holder.side !== bp.owner;
+    const col = bp.owner === 'player' ? '#4da3ff' : bp.owner === 'enemy' ? '#ff5a4d' : '#ffd76a';
+    const flagCol = bp.owner === 'player' ? '#2f6fe4' : bp.owner === 'enemy' ? '#c93b2e' : '#e8b34b';
+    const pulse = 0.5 + 0.5 * Math.sin(ui.time * 4.2 + bp.x);
     ctx.save();
-    ctx.strokeStyle=bp.owner==='player'?'#7db4ff':bp.owner==='enemy'?'#ff8a8a':'#ffd76a'; ctx.lineWidth=3;
-    ctx.beginPath(); ctx.ellipse(tc.x,tc.y+6,30,12,0,0,Math.PI*2); ctx.stroke();
-    ctx.strokeStyle='#f6ecd7'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(tc.x,tc.y+6); ctx.lineTo(tc.x,tc.y-42); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(tc.x,tc.y-42); ctx.lineTo(tc.x+26,tc.y-34); ctx.lineTo(tc.x,tc.y-26); ctx.closePath();
-    ctx.fillStyle=bp.owner==='player'?'#3f6fd8':bp.owner==='enemy'?'#c93b2e':'#e8b34b'; ctx.fill();
-    text(ctx,'BANNER',tc.x,tc.y+24,{size:10,bold:true,align:'center',color:'#fff6e0'});
+    // Glow pool + pulsing double ring on the tile (telegraph/select are
+    // the only other tile glows — this one IS the objective).
+    const glow = ctx.createRadialGradient(tc.x, tc.y + 4, 4, tc.x, tc.y + 4, 52);
+    glow.addColorStop(0, col + '55'); glow.addColorStop(1, col + '00');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.ellipse(tc.x, tc.y + 4, 52, 22, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(tc.x, tc.y + 5, 38 + pulse * 4, 15 + pulse * 1.6, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(tc.x, tc.y + 5, 29, 11.5, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(246,236,215,0.85)'; ctx.lineWidth = 2; ctx.stroke();
+    if (capturing) {
+      // Capture in progress: a filling arc in the capturer's colour.
+      const cc = holder.side === 'player' ? '#7db4ff' : '#ff8a8a';
+      ctx.beginPath();
+      ctx.ellipse(tc.x, tc.y + 5, 44, 18, 0, -Math.PI / 2,
+        -Math.PI / 2 + (0.25 + 0.75 * pulse) * Math.PI * 2);
+      ctx.strokeStyle = cc; ctx.lineWidth = 5; ctx.stroke();
+    }
+    // Pole at the tile's left edge + glowing finial + waving flag.
+    const px = tc.x - 34, baseY = tc.y + 8, topY = tc.y - 98;
+    ctx.strokeStyle = '#171221'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(px, baseY); ctx.lineTo(px, topY); ctx.stroke();
+    ctx.strokeStyle = '#f6ecd7'; ctx.lineWidth = 3.6;
+    ctx.beginPath(); ctx.moveTo(px, baseY); ctx.lineTo(px, topY); ctx.stroke();
+    const fin = ctx.createRadialGradient(px, topY - 4, 1, px, topY - 4, 15);
+    fin.addColorStop(0, '#fff6e0'); fin.addColorStop(0.45, col); fin.addColorStop(1, col + '00');
+    ctx.fillStyle = fin;
+    ctx.beginPath(); ctx.arc(px, topY - 4, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px, topY - 4, 4.6, 0, Math.PI * 2);
+    ctx.fillStyle = col; ctx.fill();
+    ctx.strokeStyle = '#171221'; ctx.lineWidth = 1.6; ctx.stroke();
+    const wave = Math.sin(ui.time * 6 + bp.x * 2) * 4;
+    ctx.beginPath();
+    ctx.moveTo(px, topY + 2);
+    ctx.quadraticCurveTo(px + 27, topY - 4 + wave, px + 56, topY + 8 + wave);
+    ctx.quadraticCurveTo(px + 27, topY + 17 + wave * 0.5, px, topY + 28);
+    ctx.closePath();
+    ctx.fillStyle = flagCol; ctx.fill();
+    ctx.strokeStyle = '#171221'; ctx.lineWidth = 2; ctx.stroke();
+    // Ember emblem stripe on the flag.
+    ctx.beginPath();
+    ctx.moveTo(px + 3, topY + 13);
+    ctx.quadraticCurveTo(px + 26, topY + 8 + wave * 0.7, px + 48, topY + 13 + wave);
+    ctx.strokeStyle = 'rgba(255,246,224,0.9)'; ctx.lineWidth = 3.4; ctx.stroke();
+    // Label chip under the tile: state in words, owner colour border.
+    const label = capturing
+      ? (holder.side === 'player' ? 'CAPTURING…' : 'ENEMY CAPTURING…')
+      : bp.owner === 'player' ? 'BANNER — YOURS'
+        : bp.owner === 'enemy' ? 'BANNER — ENEMY' : 'BANNER — CAPTURE!';
+    ctx.font = `700 13px ${FONT}`;
+    const lw = ctx.measureText(label).width + 22;
+    const ly = tc.y + 30;
+    rr(ctx, tc.x - lw / 2, ly - 12, lw, 24, 12);
+    ctx.fillStyle = 'rgba(18,12,32,0.94)'; ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.stroke();
+    text(ctx, label, tc.x, ly, { size: 13, bold: true, align: 'center', color: '#fff6e0' });
+    // Hold-all progress pips (own every point at 2 of your turn starts).
+    const hold = bp.owner ? (state.bannerHold || {})[bp.owner] || 0 : 0;
+    if (hold > 0) {
+      for (let i = 0; i < 2; i++) {
+        ctx.beginPath(); ctx.arc(tc.x - 9 + i * 18, ly + 20, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = i < hold ? col : 'rgba(246,236,215,0.3)'; ctx.fill();
+        ctx.strokeStyle = '#171221'; ctx.lineWidth = 1.4; ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Exact telegraphs (Into the Breach), v7 unmissable: THICK animated red
+ * arrow from the foe's chest to the exact target tile, pulsing tile
+ * outline + X, and a big dark damage chip carrying the attacker's weapon
+ * icon and "-7" (plus PUSH / BREAK / LETHAL tags). Readable at thumbnail
+ * size; hovering a foe dims every other arrow so one plan can be read.
+ */
+function drawTelegraphs(ctx, ui) {
+  const { state } = ui;
+  if (state.phase !== 'player' || !state.intents) return;
+  const attacks = state.intents.filter((i) => i.kind === 'attack');
+  if (!attacks.length) return;
+  const focusId = ui.hoverUnit && ui.hoverUnit.side === 'enemy' ? ui.hoverUnit.id : null;
+  const perTarget = new Map();
+  for (const intent of attacks) {
+    const foe = state.units.find((u) => u.id === intent.unitId && u.alive);
+    if (!foe) continue;
+    const seen = perTarget.get(`${intent.tx},${intent.ty}`) || 0;
+    perTarget.set(`${intent.tx},${intent.ty}`, seen + 1);
+    const fpos = unitScreenPos(state, foe);
+    const fscale = (CLASSES[foe.cls].scale || 1) * depthScale(foe);
+    const from = { x: fpos.x, y: fpos.y - 84 * fscale };
+    const terr = terrainAt(state, intent.tx, intent.ty);
+    const tc = tileCenter(intent.tx, intent.ty, terr ? terr.elev : 0);
+    const to = { x: tc.x, y: tc.y - 6 };
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const ux = dx / len, uy = dy / len;
+    const start = { x: from.x + ux * 26, y: from.y + uy * 26 };
+    const end = { x: to.x - ux * 20, y: to.y - uy * 20 };
+    const pulse = 0.5 + 0.5 * Math.sin(ui.time * 5.2 + foe.id);
+    ctx.save();
+    ctx.globalAlpha = focusId && focusId !== foe.id ? 0.32 : 0.97;
+    ctx.lineCap = 'round';
+    // Target tile: pulsing fill + thick outline + X. This tile WILL be hit.
+    insetTilePath(ctx, intent.tx, intent.ty, terr ? terr.elev : 0, 0.03);
+    ctx.fillStyle = `rgba(255,45,35,${0.16 + pulse * 0.14})`;
+    ctx.fill();
+    ctx.strokeStyle = '#ff2d23'; ctx.lineWidth = 4 + pulse * 2.4; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,45,35,0.92)'; ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(tc.x - 30, tc.y - 15); ctx.lineTo(tc.x + 30, tc.y + 15);
+    ctx.moveTo(tc.x + 30, tc.y - 15); ctx.lineTo(tc.x - 30, tc.y + 15);
+    ctx.stroke();
+    // Arrow shaft: dark outline, red body, animated white chevron flow.
+    const shaft = (w, col, dash, offset) => {
+      ctx.strokeStyle = col; ctx.lineWidth = w;
+      ctx.setLineDash(dash || []);
+      ctx.lineDashOffset = offset || 0;
+      ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    shaft(15, 'rgba(23,18,33,0.92)');
+    shaft(9.5, '#ff2d23');
+    shaft(4.5, 'rgba(255,246,224,0.95)', [13, 17], -ui.time * 72);
+    // Origin disc on the foe + big pulsing arrowhead on the target.
+    ctx.beginPath(); ctx.arc(from.x, from.y, 11, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff2d23'; ctx.fill();
+    ctx.strokeStyle = '#171221'; ctx.lineWidth = 2.6; ctx.stroke();
+    text(ctx, '!', from.x, from.y + 0.5, { size: 15, bold: true, align: 'center', color: '#fff6e0' });
+    const ah = 26 + pulse * 6, aw = 17 + pulse * 3;
+    const tip = { x: to.x - ux * 2, y: to.y - uy * 2 };
+    const base = { x: tip.x - ux * ah, y: tip.y - uy * ah };
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(base.x - uy * aw, base.y + ux * aw);
+    ctx.lineTo(base.x + uy * aw, base.y - ux * aw);
+    ctx.closePath();
+    ctx.fillStyle = '#ff2d23'; ctx.fill();
+    ctx.strokeStyle = '#171221'; ctx.lineWidth = 3; ctx.stroke();
+    // Damage chip riding the arrow: weapon icon + big -N on a dark pill.
+    const tags = [];
+    if (intent.lethal) tags.push('LETHAL');
+    if (intent.break) tags.push('BREAK');
+    if (intent.push) tags.push('PUSH');
+    const chipT = 0.58;
+    const perp = { x: -uy, y: ux };
+    const side = perp.y > 0 ? -1 : 1; // keep the chip above the shaft
+    const stagger = seen * 40;
+    const cx = start.x + (end.x - start.x) * chipT + perp.x * side * (30 + stagger);
+    const cy = start.y + (end.y - start.y) * chipT + perp.y * side * (30 + stagger);
+    const dmgTxt = `-${intent.dmg}`;
+    ctx.font = `700 25px ${FONT_DISPLAY}`;
+    const chipW = 52 + ctx.measureText(dmgTxt).width + 14;
+    const chipH = tags.length ? 52 : 38;
+    rr(ctx, cx - chipW / 2, cy - chipH / 2, chipW, chipH, 12);
+    ctx.fillStyle = intent.lethal ? 'rgba(96,8,14,0.96)' : 'rgba(24,8,16,0.95)';
+    ctx.fill();
+    ctx.strokeStyle = intent.lethal ? '#ffd76a' : '#ff5a4d';
+    ctx.lineWidth = 3; ctx.stroke();
+    drawWeaponIcon(ctx, foe.wtype || CLASSES[foe.cls].wtype,
+      cx - chipW / 2 + 24, cy - (tags.length ? 8 : 0), 30, '#ffb0b0');
+    text(ctx, dmgTxt, cx + 16, cy - (tags.length ? 8 : 0),
+      { size: 25, bold: true, align: 'center', color: '#ffffff', font: FONT_DISPLAY });
+    if (tags.length) {
+      text(ctx, tags.join(' · '), cx, cy + 16,
+        { size: 12.5, bold: true, align: 'center', color: '#ffd76a' });
+    }
     ctx.restore();
   }
 }
@@ -1036,6 +1309,7 @@ function drawTurnOrder(ctx, ui) {
 function drawUnitStrip(ctx, ui, unit, x, y, w, h) {
   panel(ctx, x, y, w, h, unit.side === 'player' ? 'rgba(125,180,255,0.65)' : 'rgba(255,138,138,0.65)');
   drawPortrait(ctx, unit, x + 10, y + 8, 52, 64, ui.time);
+  weaponChip(ctx, unit.wtype || CLASSES[unit.cls].wtype, x + 56, y + 14, 28);
   const rx = x + 76;
   const nameSize = fitSize(ctx, unit.name, 300, 20, true);
   text(ctx, unit.name, rx, y + 20, { size: nameSize, bold: true });
@@ -1110,42 +1384,86 @@ function drawLogToasts(ctx, ui) {
 function drawPreview(ctx, ui) {
   const pv = ui.preview;
   if (!pv) return;
-  const x = 846, y = 128, w = 418, h = pv.heal ? 300 : 392;
+  const x = 846, y = 128, w = 418, h = pv.heal ? 300 : 392; // verify.py clicks STRIKE at this geometry
   panel(ctx, x, y, w, h, PALETTE.gold);
   hazardStripe(ctx, x, y, w, 12);
   const title = pv.heal ? 'MENDING LIGHT' : pv.abilityName || 'ATTACK PREVIEW';
   text(ctx, title, x + w / 2, y + 34, { size: 22, bold: true, align: 'center', color: '#ffd76a', font: FONT_DISPLAY });
 
   const a = pv.attacker, d = pv.defender;
-  drawPortrait(ctx, a, x + 26, y + 56, 74, 88, ui.time);
-  drawPortrait(ctx, d, x + w - 100, y + 56, 74, 88, ui.time);
-  text(ctx, a.name, x + 63, y + 158, { size: 15, bold: true, align: 'center' });
-  text(ctx, d.name, x + w - 63, y + 158, { size: 15, bold: true, align: 'center' });
-  text(ctx, `HP ${a.hp}/${a.maxHp}`, x + 63, y + 176, { size: 13, align: 'center', color: '#aef0c0' });
-  text(ctx, `HP ${d.hp}/${d.maxHp}`, x + w - 63, y + 176, { size: 13, align: 'center', color: '#ffb0b0' });
+  drawPortrait(ctx, a, x + 26, y + 46, 74, 88, ui.time);
+  drawPortrait(ctx, d, x + w - 100, y + 46, 74, 88, ui.time);
+  text(ctx, a.name, x + 63, y + 146, { size: 15, bold: true, align: 'center' });
+  text(ctx, d.name, x + w - 63, y + 146, { size: 15, bold: true, align: 'center' });
+  text(ctx, `HP ${a.hp}/${a.maxHp}`, x + 63, y + 162, { size: 13, align: 'center', color: '#aef0c0' });
+  text(ctx, `HP ${d.hp}/${d.maxHp}`, x + w - 63, y + 162, { size: 13, align: 'center', color: '#ffb0b0' });
   text(ctx, 'VS', x + w / 2, y + 100, { size: 30, bold: true, align: 'center', color: PALETTE.ember, font: FONT_DISPLAY });
+  // Weapon-triangle icons on both portraits (v7): matchup at a glance.
+  weaponChip(ctx, a.wtype || CLASSES[a.cls].wtype, x + 34, y + 54, 34);
+  weaponChip(ctx, d.wtype || CLASSES[d.cls].wtype, x + w - 34, y + 54, 34);
 
   if (pv.heal) {
-    text(ctx, `Restore ${pv.healAmount} HP`, x + w / 2, y + 210,
+    text(ctx, `Restore ${pv.healAmount} HP`, x + w / 2, y + 204,
       { size: 24, bold: true, align: 'center', color: '#52e08a' });
-    text(ctx, `${d.name} rises again. No counterattack.`, x + w / 2, y + 238,
+    text(ctx, `${d.name} rises again. No counterattack.`, x + w / 2, y + 232,
       { size: 14, align: 'center', color: PALETTE.muted });
   } else {
     const p = pv.pv;
+    // Advantage strip: [attacker icon] >>> [defender icon] + verdict.
+    // The triangle is THE matchup rule, so it gets a banner, not a footnote.
+    const stripY = y + 193;
+    const tri = p.triangle || 0;
+    rr(ctx, x + 30, stripY - 23, w - 60, 46, 10);
+    ctx.fillStyle = tri === 1 ? 'rgba(20,70,34,0.95)' : tri === -1 ? 'rgba(96,20,20,0.95)' : 'rgba(40,34,58,0.95)';
+    ctx.fill();
+    ctx.strokeStyle = tri === 1 ? '#52e08a' : tri === -1 ? '#ff5a4d' : PALETTE.panelEdgeSoft;
+    ctx.lineWidth = 2.6; ctx.stroke();
+    drawWeaponIcon(ctx, a.wtype || CLASSES[a.cls].wtype, x + 62, stripY - 2, 32);
+    drawWeaponIcon(ctx, d.wtype || CLASSES[d.cls].wtype, x + w - 62, stripY - 2, 32);
+    // Advantage arrow between the icons, pointing at the loser.
+    const ax0 = tri === -1 ? x + w - 96 : x + 96;
+    const ax1 = tri === -1 ? x + 96 : x + w - 96;
+    if (tri !== 0) {
+      ctx.strokeStyle = tri === 1 ? '#52e08a' : '#ff5a4d'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(ax0, stripY - 11); ctx.lineTo(ax1, stripY - 11); ctx.stroke();
+      const dir = Math.sign(ax1 - ax0);
+      ctx.beginPath();
+      ctx.moveTo(ax1 + dir * 12, stripY - 11);
+      ctx.lineTo(ax1 - dir * 4, stripY - 20); ctx.lineTo(ax1 - dir * 4, stripY - 2);
+      ctx.closePath(); ctx.fillStyle = tri === 1 ? '#52e08a' : '#ff5a4d'; ctx.fill();
+    }
+    const verdict = tri === 1 ? '+3 · BREAK — NO COUNTER!'
+      : tri === -1 ? 'DISADVANTAGE — COUNTER +3' : 'NEUTRAL MATCHUP';
+    // Verdict rides ON the strip (dark pill behind text, arrow behind pill):
+    // icon + arrow + label, never colour alone (game-ui-ux checklist).
+    ctx.font = `700 15px ${FONT}`;
+    const vw = ctx.measureText(verdict).width + 26;
+    rr(ctx, x + w / 2 - vw / 2, stripY - 25, vw, 28, 14);
+    ctx.fillStyle = 'rgba(18,12,32,0.94)'; ctx.fill();
+    ctx.strokeStyle = tri === 1 ? '#52e08a' : tri === -1 ? '#ff5a4d' : PALETTE.panelEdgeSoft;
+    ctx.lineWidth = 2; ctx.stroke();
+    text(ctx, verdict, x + w / 2, stripY - 11,
+      { size: 15, bold: true, align: 'center', color: tri === 1 ? '#aef0c0' : tri === -1 ? '#ffb0b0' : PALETTE.muted });
+    if (p.push) {
+      text(ctx, 'PUSH: shoves 1 tile · collision +4 · river drowns -10', x + w / 2, stripY + 14,
+        { size: 12.5, bold: true, align: 'center', color: '#9fd0ff' });
+    }
     const rows = [
       ['DAMAGE', p.lethal ? `${p.dmg}  LETHAL!` : String(p.dmg), p.lethal ? '#ff6a6a' : '#fff6e0'],
       ['HIT', `${p.hit}%`, p.hit >= 80 ? '#aef0c0' : p.hit >= 55 ? '#ffd76a' : '#ff9a5c'],
       ['CRIT', `${p.crit}%`, '#ffd76a'],
-      ['COUNTER', p.counter ? `${p.counter.dmg} dmg · ${p.counter.hit}% hit` : 'None', p.counter ? '#ffb0b0' : '#aef0c0'],
+      ['COUNTER', p.counter ? `${p.counter.dmg} dmg · ${p.counter.hit}% hit`
+        : p.break ? 'NONE — BREAK!' : 'None',
+        p.counter ? '#ffb0b0' : '#aef0c0'],
     ];
     rows.forEach(([label, value, color], i) => {
-      const ry = y + 202 + i * 30;
+      const ry = y + 232 + i * 25;
       text(ctx, label, x + 44, ry, { size: 15, bold: true, color: PALETTE.muted });
       text(ctx, value, x + w - 44, ry, { size: 19, bold: true, align: 'right', color });
     });
-    let ry = y + 202 + rows.length * 30 + 4;
-    for (const reason of p.reasons.slice(0, 3)) {
-      text(ctx, `• ${reason}`, x + 44, ry, { size: 13.5, color: '#e8d9ae' });
+    let ry = y + 322;
+    for (const reason of p.reasons.slice(0, 1)) {
+      text(ctx, ellipsize(ctx, `• ${reason}`, w - 88, 13.5), x + 44, ry, { size: 13.5, color: '#e8d9ae' });
       ry += 20;
     }
   }
@@ -1213,14 +1531,27 @@ function drawFloaters(ctx, ui) {
     ctx.translate(x, y);
     ctx.scale(pop, pop);
     ctx.rotate((f.vx || 0) * 0.00045);
+    if (f.pill) {
+      ctx.font = `700 ${f.size || 26}px ${FONT_DISPLAY}`;
+      const pw = ctx.measureText(f.text).width + 34;
+      const ph = (f.size || 26) + 20;
+      rr(ctx, -pw / 2, -ph / 2, pw, ph, ph / 2);
+      ctx.fillStyle = 'rgba(18,12,32,0.94)'; ctx.fill();
+      ctx.strokeStyle = f.color; ctx.lineWidth = 3; ctx.stroke();
+    }
     text(ctx, f.text, 0, 0,
       { size: f.size || 26, bold: true, align: 'center', color: f.color, font: FONT_DISPLAY });
     ctx.restore();
   }
   for (const p of ui.particles) {
-    const lifeFrac = p.t / p.life;
+    const lifeFrac = Math.max(0, p.t / p.life);
     ctx.save();
-    if (p.dust) {
+    if (p.ring) {
+      ctx.globalAlpha = Math.max(0, 1 - lifeFrac) * 0.9;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 8 + lifeFrac * (p.size || 46), (8 + lifeFrac * (p.size || 46)) * 0.36, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = p.color; ctx.lineWidth = 3.4 * (1 - lifeFrac) + 0.6; ctx.stroke();
+    } else if (p.dust) {
       // Dust: drifts out, decelerates, expands, thins.
       const drag = 1 - Math.exp(-p.t * 3.2);
       ctx.globalAlpha = Math.max(0, (1 - lifeFrac)) * 0.8;
@@ -1306,7 +1637,7 @@ function drawBattleHud(ctx, ui) {
   text(ctx, `TURN ${state.turn}  |  ${state.phase === 'player' ? 'YOUR MOVE' : state.phase === 'enemy' ? 'ENEMY PHASE' : 'BATTLE OVER'}`,
     640, 34, { size: 16, bold: true, align: 'center', color: state.phase === 'player' ? '#7db4ff' : '#ff8a8a' });
   const held = (state.bannerPoints || []).filter(b => b.owner === 'player').length;
-  text(ctx, `BANNER ${held}/${(state.bannerPoints || []).length}   EMBER ${state.ember || 0}`,
+  text(ctx, `BANNERS ${held}/${(state.bannerPoints || []).length}   EMBER ${(state.emberMeter && state.emberMeter.player) || 0}`,
     1240, 34, { size: 14, bold: true, align: 'right', color: '#ffd76a' });
   drawLogToasts(ctx, ui);
   const focus = ui.hoverUnit || ui.selected;

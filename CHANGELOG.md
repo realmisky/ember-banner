@@ -55,3 +55,9 @@
 ## v6 clean tactics rebuild
 - Exact telegraphs (Into the Breach), push/collision/drown, weapon triangle + Break (Fire Emblem), banner-point capture + Ember meter (Advance Wars), facing/height (FFT), wraiths kept.
 - Clean HUD per game-ui-ux skill: one top bar, HP+weapon chips only, name on focus, one toast.
+
+## v7 — living plates, visible mechanisms
+- New Blender-rendered world plates for all maps, re-shot screenshots.
+- Mechanisms now read on the field: telegraph arrows over committed enemy
+  intents, push/collision/drown floaters, BREAK callouts, banner-point
+  capture banners and Ember meter in the top bar.

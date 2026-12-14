@@ -7,7 +7,7 @@ import { VIEW, BOARD, createRandom, screenToTile, tileCenter } from './config.js
 import { ABILITIES, CLASSES } from './data.js';
 import {
   createBattle, terrainAt, unitAt, livingUnits, beginPhase, checkBattleEnd, pushLog,
-  applyStatus,
+  applyStatus, endMove,
 } from './state.js';
 import {
   moveRange, pathTo, attackTiles, targetsFrom, previewCombat, resolveStrike,
@@ -146,14 +146,49 @@ function showBanner(title, sub, color, dur = 1.5) {
   sfx.banner();
 }
 
-function addFloater(unit, textValue, color, size = 27) {
+function addFloater(unit, textValue, color, size = 27, opts = {}) {
   const pos = unitScreenPos(ui.state, unit);
   // Damage numbers are little projectiles: launched up with a random
   // sideways kick, gravity bends them over, they settle as they fade.
+  // Mechanism callouts (BREAK / COLLISION / DROWNED / BANNER) pass
+  // {pill:true} for a dark backing plate and rise straighter, slower.
   ui.floaters.push({
-    x: pos.x + (rng() - 0.5) * 26, y: pos.y - 118, text: textValue, color, size,
-    t: 0, life: 1.35, vx: (rng() - 0.5) * 90, vy: -(150 + rng() * 70),
+    x: pos.x + (opts.dx || 0) + (opts.pill ? 0 : (rng() - 0.5) * 26),
+    y: pos.y + (opts.dy ?? -118), text: textValue, color, size,
+    t: 0, life: opts.life || 1.35, pill: !!opts.pill,
+    vx: opts.pill ? 0 : (rng() - 0.5) * 90,
+    vy: opts.pill ? -64 : -(150 + rng() * 70),
   });
+}
+
+/** Particle burst at raw screen coords (collision impact point). */
+function burstAt(x, y, color, count = 16, speed = 160) {
+  for (let i = 0; i < count; i++) {
+    const angle = rng() * Math.PI * 2;
+    const sp = speed * (0.35 + rng() * 0.85);
+    ui.particles.push({
+      x, y, vx: Math.cos(angle) * sp, vy: Math.sin(angle) * sp - 60,
+      t: 0, life: 0.45 + rng() * 0.4, color, size: 2.5 + rng() * 3.5,
+    });
+  }
+}
+
+/** River splash: blue droplets thrown up + expanding foam rings. */
+function splashAt(x, y) {
+  for (let i = 0; i < 30; i++) {
+    ui.particles.push({
+      x: x + (rng() - 0.5) * 56, y,
+      vx: (rng() - 0.5) * 150, vy: -(120 + rng() * 190),
+      t: 0, life: 0.55 + rng() * 0.45,
+      color: i % 3 ? '#7dd8ff' : '#eaf7ff', size: 2.6 + rng() * 3.4,
+    });
+  }
+  for (let i = 0; i < 2; i++) {
+    ui.particles.push({
+      x, y: y + 2, vx: 0, vy: 0, t: -i * 0.14, life: 0.7,
+      color: '#bfe9ff', size: 58 + i * 22, ring: true,
+    });
+  }
 }
 
 function burst(unit, color, count = 16) {
@@ -303,11 +338,126 @@ function strikeKind(attacker, opts = {}) {
   return attacker.rangeMax > 1 ? 'arrow' : 'melee';
 }
 
+
+// ---------------------------------------------------------------------------
+// Push animation (v7): the shove is a visible event, not a teleport.
+// resolveStrike has already moved the defender's tile (rules.js), so a
+// moved defender starts with ox/oy offset back at its old tile and slides
+// home with a dust trail while the attacker lunges through. Collision and
+// drown keep the defender on its tile (rules): it slams toward the blocker
+// / river, impact burst or splash fires, then it bounces back.
+// ---------------------------------------------------------------------------
+function tileScreen(state, tx, ty) {
+  const terr = terrainAt(state, tx, ty);
+  const c = tileCenter(tx, ty, terr ? terr.elev : 0);
+  return { x: c.x, y: c.y + 16 };
+}
+
+async function animatePush(attacker, defender, push, fromTile) {
+  if (!push || !push.pushed) return;
+  const reduced = ui.settings.reducedMotion;
+  const from = tileScreen(ui.state, fromTile.x, fromTile.y);
+  const dest = tileScreen(ui.state, push.to.x, push.to.y);
+  const dx = dest.x - from.x, dy = (dest.y - from.y) * 0.6;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  const ux = dx / len, uy = dy / len;
+  // Attacker shove-lunge through the defender, then recover.
+  const lunge = reduced ? 8 : 30;
+  const shoveAttacker = (k) => {
+    attacker.lungeX = ux * lunge * k;
+    attacker.lungeY = uy * lunge * 0.5 * k;
+    attacker.lean = ux * 0.14 * k;
+  };
+  if (push.kind === 'push' && push.moved) {
+    const home = tileScreen(ui.state, defender.x, defender.y);
+    defender.ox = from.x - home.x;
+    defender.oy = from.y - home.y;
+    defender.lean = ux * 0.22;
+    let dusted = 0;
+    await tween(reduced ? 140 : 380, (t) => {
+      const e = easeOutCubic(t);
+      defender.ox = (from.x - home.x) * (1 - e);
+      defender.oy = (from.y - home.y) * (1 - e) - Math.sin(t * Math.PI) * 7;
+      defender.squash = Math.sin(t * Math.PI) * 0.1;
+      shoveAttacker(Math.sin(Math.min(1, t * 1.4) * Math.PI));
+      if (!reduced && t - dusted > 0.16) { dusted = t; dust(defender, 5, 1.1); }
+    });
+    defender.ox = 0; defender.oy = 0; defender.lean = 0;
+    defender.squash = reduced ? 0 : -0.2; // landing squash
+    if (!reduced) dust(defender, 10, 1.3);
+    sfx.hit();
+    addFloater(defender, 'PUSHED!', '#9fd0ff', 30, { pill: true, dy: -146 });
+    pushLog(ui.state, `${attacker.name} shoves ${defender.name} back — telegraph rewritten!`);
+  } else if (push.kind === 'collision') {
+    const impact = { x: from.x + ux * 52, y: from.y - 62 + uy * 30 };
+    let fired = false;
+    await tween(reduced ? 160 : 420, (t) => {
+      const k = t < 0.42 ? easeOutCubic(t / 0.42) : 1 - easeInOut((t - 0.42) / 0.58);
+      defender.ox = ux * 40 * k;
+      defender.oy = uy * 22 * k;
+      defender.lean = ux * 0.2 * k;
+      shoveAttacker(k);
+      if (!fired && t >= 0.42) {
+        fired = true;
+        ui.shake = Math.max(ui.shake, 0.65);
+        burstAt(impact.x, impact.y, '#ffd76a', 20, 190);
+        burstAt(impact.x, impact.y, '#ffffff', 10, 130);
+        ui.particles.push({ x: impact.x, y: from.y + 6, vx: 0, vy: 0, t: 0, life: 0.45, color: '#ffb35c', size: 52, ring: true });
+        if (!reduced) dust(defender, 8, 1.2);
+        sfx.crit();
+        addFloater(defender, 'COLLISION +4', '#ffb35c', 32, { pill: true, dy: -146 });
+        if (push.collisionUnit) {
+          push.collisionUnit.flash = 1;
+          recoil(push.collisionUnit, defender, 0.8);
+          addFloater(push.collisionUnit, '-4', '#ffb35c', 26, { dy: -140 });
+        }
+      }
+    });
+    defender.ox = 0; defender.oy = 0; defender.lean = 0;
+    defender.squash = reduced ? 0 : -0.18;
+    pushLog(ui.state, `${defender.name} slams into ${push.collisionUnit ? push.collisionUnit.name : 'the wall'} — COLLISION +4${push.collisionUnit ? ' to both' : ''}!`);
+  } else if (push.kind === 'drown') {
+    let fired = false;
+    await tween(reduced ? 160 : 460, (t) => {
+      const k = t < 0.45 ? easeOutCubic(t / 0.45) : 1 - easeInOut((t - 0.45) / 0.55);
+      defender.ox = ux * 46 * k;
+      defender.oy = uy * 26 * k + k * 6; // dipping toward the water
+      defender.lean = ux * 0.26 * k;
+      shoveAttacker(k);
+      if (!fired && t >= 0.45) {
+        fired = true;
+        ui.shake = Math.max(ui.shake, 0.5);
+        splashAt(dest.x, dest.y + 4);
+        sfx.hit();
+        addFloater(defender, 'DROWNED -10', '#7dd8ff', 32, { pill: true, dy: -146 });
+      }
+    });
+    defender.ox = 0; defender.oy = 0; defender.lean = 0;
+    defender.squash = reduced ? 0 : -0.16;
+    pushLog(ui.state, `${defender.name} is shoved into the river — DROWNED -10!`);
+  }
+  attacker.lungeX = 0; attacker.lungeY = 0; attacker.lean = 0;
+  for (const ev of push.bannerEvents || []) {
+    if (ev.kind === 'banner-capture') announceBannerCapture(ev.unit);
+  }
+  refreshThreat();
+}
+
+/** Banner capture callout, shared by move / push / phase-start captures. */
+function announceBannerCapture(unit) {
+  const mine = unit.side === 'player';
+  burst(unit, mine ? '#ffd76a' : '#ff5a4d', 24);
+  addFloater(unit, mine ? 'BANNER CAPTURED!' : 'BANNER TAKEN!',
+    mine ? '#ffd76a' : '#ff8a8a', 30, { pill: true, dy: -168, life: 1.7 });
+  sfx.banner();
+}
+
 // ---------------------------------------------------------------------------
 // Combat execution (shared by player confirms and the enemy phase)
 // ---------------------------------------------------------------------------
 async function executeStrike(attacker, defender, opts = {}) {
   const pv = previewCombat(ui.state, attacker, defender, opts);
+  const fromTile = { x: defender.x, y: defender.y }; // pre-push tile (v7 slide)
   await animateStrike(attacker, defender, strikeKind(attacker, opts));
   const result = resolveStrike(ui.state, attacker, defender, pv, rng);
   const stats = ui.state.stats;
@@ -335,7 +485,16 @@ async function executeStrike(attacker, defender, opts = {}) {
     if (attacker.side === 'player') stats.damageDealt += result.dmg;
     else stats.damageTaken += result.dmg;
     pushLog(ui.state, `${attacker.name} hits ${defender.name} for ${result.dmg}${result.crit ? ' (CRITICAL)' : ''}.`);
-    if (result.push && result.push.pushed) { addFloater(defender, result.push.kind === 'drown' ? 'DROWNED -10' : result.push.kind === 'collision' ? 'COLLISION -4' : 'PUSHED!', '#7db4ff', 22); pushLog(ui.state, `${defender.name} is ${result.push.kind === 'push' ? 'shoved back' : result.push.kind} — telegraph rewritten.`); }
+    if (pv.break) {
+      // Weapon-triangle Break (FE Engage): the counter is denied — say it BIG.
+      addFloater(defender, 'BREAK!', '#ffd76a', 44, { pill: true, dy: -212, life: 1.6 });
+      burst(defender, '#ffd76a', 20);
+      ui.shake = Math.max(ui.shake, 0.55);
+      pushLog(ui.state, `BREAK! ${attacker.name}'s weapon beats ${defender.name}'s — no counterattack!`);
+    }
+    if (result.push && result.push.pushed) {
+      await animatePush(attacker, defender, result.push, fromTile);
+    }
     // The rogue's flank work leaves a called target behind: every
     // later hit on a marked foe lands 2 harder for two phases.
     if (opts.markOnHit && !result.killed && defender.alive) {
@@ -396,6 +555,7 @@ async function executeFireball(caster, cx, cy) {
   ui.shake = 0.8;
   for (const victim of victims) {
     const pv = previewCombat(ui.state, caster, victim, { magic: true, noCounter: true });
+    const fromTile = { x: victim.x, y: victim.y };
     const result = resolveStrike(ui.state, caster, victim, pv, rng);
     burst(victim, '#ff8a3c', 24);
     if (result.hit) {
@@ -405,6 +565,13 @@ async function executeFireball(caster, cx, cy) {
       caster.damageDealt = (caster.damageDealt || 0) + result.dmg;
       ui.state.stats.damageDealt += result.dmg;
       pushLog(ui.state, `Emberfall burns ${victim.name} for ${result.dmg}.`);
+      if (pv.break) {
+        addFloater(victim, 'BREAK!', '#ffd76a', 40, { pill: true, dy: -208, life: 1.5 });
+        burst(victim, '#ffd76a', 16);
+      }
+      if (result.push && result.push.pushed) {
+        await animatePush(caster, victim, result.push, fromTile);
+      }
       // Emberfall does not just hit — it leaves the victim burning for
       // 3 damage at the start of each of its next two phases. Clusters
       // the fireball cannot quite kill still have to move or die.
@@ -489,6 +656,23 @@ async function playPhaseEvents(events) {
       await wait(520);
       continue;
     }
+    if (event.kind === 'banner-capture' && event.unit) {
+      announceBannerCapture(event.unit);
+      await wait(650);
+      continue;
+    }
+    if (event.kind === 'banner-heal' && event.unit) {
+      burst(event.unit, '#52e08a', 14);
+      addFloater(event.unit, `BANNER +${event.healed} HP`, '#aef0c0', 24, { pill: true, dy: -150 });
+      await wait(520);
+      continue;
+    }
+    if (event.kind === 'banner-hold' && event.unit) {
+      addFloater(event.unit, `HOLDS ALL BANNERS ${event.hold}/2!`,
+        event.side === 'player' ? '#ffd76a' : '#ff8a8a', 28, { pill: true, dy: -168, life: 1.7 });
+      await wait(700);
+      continue;
+    }
     if (event.kind !== 'burning') continue;
     event.unit.flash = 1;
     event.unit.squash = -0.14;
@@ -523,6 +707,9 @@ async function runEnemyPhase() {
     const plan = planEnemyMove(ui.state, foe);
     if (plan.path.length) await animateMove(foe, plan.path);
     foe.moved = true;
+    for (const ev of endMove(ui.state, foe)) {
+      if (ev.kind === 'banner-capture') { announceBannerCapture(foe); await wait(650); }
+    }
     if (plan.target && plan.target.alive) {
       await executeStrike(foe, plan.target);
     }
@@ -598,6 +785,9 @@ async function moveSelectedTo(node) {
   ui.pathPreview = null;
   await animateMove(unit, path);
   unit.moved = true;
+  for (const ev of endMove(ui.state, unit)) {
+    if (ev.kind === 'banner-capture') { announceBannerCapture(unit); await wait(650); }
+  }
   refreshThreat();
   ui.busy = false;
   openActionMenu(unit);
