@@ -785,11 +785,12 @@ function drawTitle(ctx, ui) {
     ['Arrows + Enter', 'Move cursor and confirm without the mouse'],
     ['Tab / E / Esc', 'Next hero · End turn · Cancel'],
     ['T / H', 'Danger overlay · Help panel'],
+    ['M / N / R / L', 'Music · Effects · Reduced motion · Save battle log'],
     ['Gamepad', 'D-pad cursor · A confirm · Y danger · Start end turn'],
   ];
   controls.forEach(([k, v], i) => {
-    text(ctx, k, 656, 566 + i * 21, { size: 14, bold: true, color: '#7db4ff' });
-    text(ctx, v, 812, 566 + i * 21, { size: 14, color: PALETTE.text });
+    text(ctx, k, 656, 562 + i * 19, { size: 14, bold: true, color: '#7db4ff' });
+    text(ctx, v, 812, 562 + i * 19, { size: 14, color: PALETTE.text });
   });
 
   button(ctx, ui, 'start-battle', 40, 706, 566, 62, 'START BATTLE', { primary: true, size: 26, sub: 'Rout the enemy force!' });

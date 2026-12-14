@@ -131,7 +131,9 @@ feeds them. Fixed per map, named in every preview it touches.
 **Chronicle and rating.** Victory retells the battle's turning
 points from the log, grades the command against the map's par, and
 names the most valuable hero. Settings (M/N/R) persist between
-visits; a gamepad drives the whole game.
+visits; a gamepad drives the whole game; L saves the battle log as
+plain text, chronicle included, because a fight this close deserves
+keeping. Touch works too: tap to command, long-press to back out.
 
 ## License
 
