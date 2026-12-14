@@ -18,6 +18,7 @@ import { computeThreat, threatAt } from './threat.js';
 import { drawGame, unitScreenPos } from './render.js';
 import { createInput } from './input.js';
 import { createGamepad } from './gamepad.js';
+import { loadSettings, toggleSetting, settingsSummary } from './settings.js';
 import { sfx, setMuted, isMuted, startMusic, setMusicMode, stopMusic } from './audio.js';
 
 const canvas = document.getElementById('game');
@@ -67,6 +68,7 @@ const ui = {
   intentText: null,
   hoverThreatText: null,
   showHelp: false,
+  settings: loadSettings(),
 };
 
 // Recompute the danger picture after anything that changes who can
@@ -811,6 +813,18 @@ const inputHandlers = {
     } else if (k === 'h' || k === 'H') {
       ui.showHelp = !ui.showHelp;
       sfx.select();
+    } else if (k === 'm' || k === 'M') {
+      ui.settings = toggleSetting(ui.settings, 'music');
+      if (ui.settings.music) startMusic(ui.screen === 'battle' ? 'battle' : 'title');
+      else stopMusic();
+      announce(settingsSummary(ui.settings));
+    } else if (k === 'n' || k === 'N') {
+      ui.settings = toggleSetting(ui.settings, 'effects');
+      setMuted(!ui.settings.effects);
+      announce(settingsSummary(ui.settings));
+    } else if (k === 'r' || k === 'R') {
+      ui.settings = toggleSetting(ui.settings, 'reducedMotion');
+      announce(settingsSummary(ui.settings));
     }
     ui.hover = { gx: cur.gx, gy: cur.gy };
     ui.hoverUnit = unitAt(ui.state, cur.gx, cur.gy);
@@ -922,7 +936,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  ui.time += dt;
+  ui.time += ui.settings.reducedMotion ? dt * 0.25 : dt;
   if (ui.banner) {
     ui.banner.t += dt;
     if (ui.banner.t >= ui.banner.dur) ui.banner = null;
