@@ -17,6 +17,7 @@ import { planEnemyMove, enemyIntent } from './ai.js';
 import { computeThreat, threatAt } from './threat.js';
 import { drawGame, unitScreenPos } from './render.js';
 import { createInput } from './input.js';
+import { createGamepad } from './gamepad.js';
 import { sfx, setMuted, isMuted, startMusic, setMusicMode, stopMusic } from './audio.js';
 
 const canvas = document.getElementById('game');
@@ -750,7 +751,7 @@ function updateHover(x, y) {
   }
 }
 
-createInput(canvas, {
+const inputHandlers = {
   onMove: updateHover,
   onClick(x, y, buttonIndex) {
     updateHover(x, y);
@@ -812,6 +813,15 @@ createInput(canvas, {
     ui.hover = { gx: cur.gx, gy: cur.gy };
     ui.hoverUnit = unitAt(ui.state, cur.gx, cur.gy);
   },
+};
+createInput(canvas, inputHandlers);
+// A pad speaks the keyboard's language: same keys, same guards.
+createGamepad((k) => {
+  if (k === '__gamepad_connected__') {
+    announce('Gamepad connected. D-pad moves the cursor, A confirms, Y toggles danger.');
+    return;
+  }
+  inputHandlers.onKey(k);
 });
 
 // ---------------------------------------------------------------------------
