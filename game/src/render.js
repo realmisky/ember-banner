@@ -1,13 +1,12 @@
 // Ember Banner — rendering: the angled 3/4 battlefield, big unit characters
-// with name+HP plates, range overlays that never hide the board, the full HUD
+// with name+HP plates, a layered village-and-mountains world around the board, range overlays that never hide it, the full HUD
 // (turn-order bar, unit card with stat bars, damage preview, minimap, log),
 // the title menu with roster and controls, and giant phase/victory banners.
 import { BOARD, VIEW, PALETTE, FONT, FONT_DISPLAY, tileOrigin, tileCenter } from './config.js';
 import { ABILITIES, CLASSES, DIFFICULTIES, MAPS, SQUADS, TERRAIN } from './data.js';
 import { terrainAt, terrainCharAt, turnOrder, livingUnits, statusLabels } from './state.js';
-import { drawTerrainDecor, drawUnitBody, drawPortrait } from './art.js';
+import { drawUnitBody, drawPortrait } from './art.js';
 import { key } from './rules.js';
-import { threatFill } from './threat.js';
 import { chronicleLines, commandRating, mostValuableHero } from './chronicle.js';
 
 const TILE_FILL = {
@@ -15,6 +14,110 @@ const TILE_FILL = {
   H: ['#8fa055', '#7f8f4b'], R: ['#8d84a0', '#7d7392'], W: ['#2e7fc2', '#2772ae'],
   B: ['#a08a68', '#8f7a5a'],
 };
+
+// Per-map world palettes: Ember Ford dusk, Thornwood rain-green, Ashen Keep ash.
+// state.mapIndex picks the world; the title screen follows the menu choice.
+const WORLD = [
+  { sky: ['#241743', '#6e3560', '#e08a4c'], sun: 'rgba(255,176,102,', far: '#553a74', mid: '#3a2758',
+    hill: '#46603e', groundFar: '#4a6c40', groundNear: '#2a482c', wall: '#503a5c', roof: '#7c424c',
+    pine: '#2c5a38', pineHi: '#3e7d4a', tower: '#43305a' },
+  { sky: ['#0f2638', '#24505a', '#7fae8e'], sun: 'rgba(190,230,210,', far: '#2a4a54', mid: '#1d3a42',
+    hill: '#2a5040', groundFar: '#336248', groundNear: '#1e402c', wall: '#33504a', roof: '#41604e',
+    pine: '#1e4c34', pineHi: '#2e6e4a', tower: '#29463f' },
+  { sky: ['#1c1226', '#4a2438', '#b85a3c'], sun: 'rgba(255,140,90,', far: '#462a44', mid: '#33203a',
+    hill: '#543a34', groundFar: '#5f4a38', groundNear: '#38291f', wall: '#4c3440', roof: '#662f2f',
+    pine: '#3c4630', pineHi: '#55663c', tower: '#3e2a3a' },
+];
+const TILE_FILL_BY_MAP = [
+  TILE_FILL,
+  { ...TILE_FILL, '.': ['#4d8a52', '#447c49'], F: ['#3a7048', '#336541'], H: ['#7d945c', '#6f854f'] },
+  { ...TILE_FILL, '.': ['#8a7a4e', '#7d6e45'], F: ['#5f6e42', '#54633b'], H: ['#9a8558', '#8a764c'],
+    '=': ['#a08a68', '#8f7a5a'], W: ['#7a4a3a', '#6b4032'] },
+];
+function worldOf(ui) {
+  const idx = ui && ui.screen === 'title'
+    ? (ui.menu ? ui.menu.map : 0)
+    : (ui && ui.state ? ui.state.mapIndex : 0);
+  return WORLD[idx] || WORLD[0];
+}
+function tileFills(ui) {
+  const idx = ui && ui.state ? ui.state.mapIndex : 0;
+  return TILE_FILL_BY_MAP[idx] || TILE_FILL;
+}
+/** Deterministic per-tile hash: decoration never flickers between frames. */
+function hash2(x, y, salt = 0) {
+  let h = (x * 374761393 + y * 668265263 + salt * 2246822519) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+/** Shrink font until the string fits maxW; returns the size used. */
+function fitSize(ctx, str, maxW, size, bold = false, font = FONT) {
+  let s = size;
+  ctx.font = `${bold ? '700 ' : ''}${s}px ${font}`;
+  while (s > 9 && ctx.measureText(str).width > maxW) {
+    s -= 0.5;
+    ctx.font = `${bold ? '700 ' : ''}${s}px ${font}`;
+  }
+  return s;
+}
+function ellipsize(ctx, str, maxW, size, bold = false) {
+  ctx.font = `${bold ? '700 ' : ''}${size}px ${FONT}`;
+  if (ctx.measureText(str).width <= maxW) return str;
+  let out = str;
+  while (out.length > 4 && ctx.measureText(out + '…').width > maxW) out = out.slice(0, -1);
+  return out + '…';
+}
+/** Depth scale: back rows a touch smaller, front rows a touch larger (one camera). */
+function depthScale(unit) {
+  return 0.87 + (unit.y / Math.max(1, BOARD.rows - 1)) * 0.18;
+}
+function pineTree(ctx, x, y, s, w) {
+  ctx.fillStyle = 'rgba(12,20,12,0.35)';
+  ctx.beginPath(); ctx.ellipse(x, y + 2, 15 * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#4a3220'; ctx.lineWidth = 5 * s; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 14 * s); ctx.stroke();
+  const tiers = [[20, 6, 30], [15, 22, 44], [10, 36, 58]];
+  tiers.forEach(([half, base, top], i) => {
+    ctx.beginPath();
+    ctx.moveTo(x - half * s, y - base * s);
+    ctx.lineTo(x + half * s, y - base * s);
+    ctx.lineTo(x, y - top * s);
+    ctx.closePath();
+    ctx.fillStyle = i === 2 ? w.pineHi : w.pine;
+    ctx.fill();
+  });
+  // Lit edge on the sun side.
+  ctx.strokeStyle = 'rgba(255,205,140,0.35)'; ctx.lineWidth = 1.6 * s;
+  ctx.beginPath(); ctx.moveTo(x, y - 58 * s); ctx.lineTo(x + 19 * s, y - 7 * s); ctx.stroke();
+}
+function villageHouse(ctx, x, baseY, wdt, hgt, w, litSeed) {
+  ctx.fillStyle = w.wall;
+  ctx.fillRect(x, baseY - hgt, wdt, hgt);
+  ctx.fillStyle = 'rgba(255,220,180,0.10)';
+  ctx.fillRect(x + wdt * 0.62, baseY - hgt, wdt * 0.38, hgt);
+  // Pitched roof with a lit slope.
+  ctx.beginPath();
+  ctx.moveTo(x - 4, baseY - hgt);
+  ctx.lineTo(x + wdt / 2, baseY - hgt - hgt * 0.62);
+  ctx.lineTo(x + wdt + 4, baseY - hgt);
+  ctx.closePath(); ctx.fillStyle = w.roof; ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(x + wdt / 2, baseY - hgt - hgt * 0.62);
+  ctx.lineTo(x + wdt + 4, baseY - hgt);
+  ctx.lineTo(x + wdt / 2, baseY - hgt);
+  ctx.closePath(); ctx.fillStyle = 'rgba(255,190,130,0.20)'; ctx.fill();
+  // Chimney + lit windows.
+  ctx.fillStyle = w.wall;
+  ctx.fillRect(x + wdt * 0.7, baseY - hgt - hgt * 0.55, 5, 10);
+  ctx.fillStyle = 'rgba(255,198,106,0.95)';
+  const cols = Math.max(1, Math.floor(wdt / 16));
+  for (let i = 0; i < cols; i++) {
+    if (hash2(litSeed, i, 7) > 0.25) ctx.fillRect(x + 6 + i * 15, baseY - hgt + 8, 5.5, 7);
+    if (hgt > 34 && hash2(litSeed, i, 11) > 0.45) ctx.fillRect(x + 6 + i * 15, baseY - 14, 5.5, 7);
+  }
+  ctx.fillStyle = 'rgba(20,12,26,0.85)';
+  ctx.fillRect(x + wdt / 2 - 4, baseY - 13, 8, 13);
+}
 
 export function unitScreenPos(state, unit) {
   const terr = terrainAt(state, unit.x, unit.y);
@@ -111,66 +214,170 @@ function hpBar(ctx, x, y, w, unit, h = 9) {
 // ---------------------------------------------------------------------------
 // Battlefield
 // ---------------------------------------------------------------------------
-function drawBackdrop(ctx, t) {
-  const grad = ctx.createLinearGradient(0, 0, 0, VIEW.height);
-  grad.addColorStop(0, PALETTE.skyTop);
-  grad.addColorStop(0.45, PALETTE.skyMid);
-  grad.addColorStop(0.72, PALETTE.skyLow);
-  grad.addColorStop(1, '#3a2a3e');
+function drawBackdrop(ctx, t, ui) {
+  const w = worldOf(ui);
+  const horizon = 132;
+  const grad = ctx.createLinearGradient(0, 0, 0, horizon + 90);
+  grad.addColorStop(0, w.sky[0]);
+  grad.addColorStop(0.55, w.sky[1]);
+  grad.addColorStop(1, w.sky[2]);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  // Low sun and far ridge.
-  const sun = ctx.createRadialGradient(1080, 120, 10, 1080, 120, 190);
-  sun.addColorStop(0, 'rgba(255,214,140,0.95)');
-  sun.addColorStop(0.25, 'rgba(255,160,90,0.55)');
-  sun.addColorStop(1, 'rgba(255,140,80,0)');
-  ctx.fillStyle = sun;
-  ctx.fillRect(860, 0, 420, 340);
-  ctx.fillStyle = 'rgba(43,29,78,0.85)';
-  ctx.beginPath();
-  ctx.moveTo(0, 150);
-  const peaks = [[90, 84], [210, 132], [330, 70], [470, 128], [610, 88], [760, 140], [900, 96], [1050, 138], [1180, 92], [1280, 130]];
-  for (const [x, y] of peaks) ctx.lineTo(x, y);
-  ctx.lineTo(1280, 190); ctx.lineTo(0, 190);
-  ctx.closePath(); ctx.fill();
-  // A far village along the ridge foot: pitched roofs and lit windows,
-  // small enough to read as a world beyond the battlefield without
-  // competing with it. Deterministic placement, no per-frame jitter.
-  for (let i = 0; i < 14; i++) {
-    const hx = 36 + i * 92 + ((i * 37) % 23);
-    const hw = 34 + ((i * 13) % 18);
-    const hh = 20 + ((i * 7) % 12);
-    const hy = 190 - hh;
-    ctx.fillStyle = 'rgba(58,42,72,0.92)';
-    ctx.fillRect(hx, hy, hw, hh);
-    ctx.beginPath();
-    ctx.moveTo(hx - 3, hy);
-    ctx.lineTo(hx + hw / 2, hy - 13);
-    ctx.lineTo(hx + hw + 3, hy);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(84,48,58,0.95)';
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,196,106,0.9)';
-    ctx.fillRect(hx + 6, hy + 8, 5, 6);
-    if (i % 2 === 0) ctx.fillRect(hx + hw - 12, hy + 8, 5, 6);
+  // Faint early stars in the upper sky.
+  ctx.fillStyle = 'rgba(246,236,215,0.55)';
+  for (let i = 0; i < 42; i++) {
+    const x = hash2(i, 3, 1) * VIEW.width;
+    const y = hash2(i, 5, 2) * 74;
+    ctx.globalAlpha = 0.25 + hash2(i, 7, 3) * 0.6;
+    ctx.fillRect(x, y, 1.7, 1.7);
   }
-  // Clock tower landmark, centre-left, so the skyline has a memory.
-  ctx.fillStyle = 'rgba(50,36,66,0.95)';
-  ctx.fillRect(452, 118, 26, 72);
-  ctx.beginPath();
-  ctx.moveTo(448, 118); ctx.lineTo(465, 92); ctx.lineTo(482, 118);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.arc(465, 134, 8, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(246,236,215,0.95)';
-  ctx.fill();
-  // Drifting embers.
+  ctx.globalAlpha = 1;
+  // Low sun glow, upper right; every contact shadow falls lower-left of it.
+  const sun = ctx.createRadialGradient(1066, 86, 8, 1066, 86, 230);
+  sun.addColorStop(0, w.sun + '0.95)');
+  sun.addColorStop(0.22, w.sun + '0.45)');
+  sun.addColorStop(1, w.sun + '0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(770, 0, 510, 300);
+  ctx.beginPath(); ctx.arc(1066, 86, 19, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255,226,170,0.95)'; ctx.fill();
+  // Slow cloud bands, translucent so the sky keeps its gradient.
+  ctx.fillStyle = 'rgba(246,220,210,0.13)';
+  for (let i = 0; i < 5; i++) {
+    const cx = ((i * 331 + t * (4 + i)) % (VIEW.width + 360)) - 180;
+    const cy = 34 + i * 19;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 118 - i * 9, 10 + (i % 3) * 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 62, cy + 4, 76, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Far mountains (pale: atmospheric perspective), snow catching the sun.
+  ctx.beginPath(); ctx.moveTo(0, horizon);
+  const farPeaks = [[0, 108], [110, 62], [225, 104], [350, 52], [480, 100], [605, 66],
+    [735, 108], [855, 58], [980, 102], [1105, 70], [1280, 106]];
+  for (const [x, y] of farPeaks) ctx.lineTo(x, y);
+  ctx.lineTo(VIEW.width, horizon); ctx.closePath();
+  ctx.fillStyle = w.far; ctx.globalAlpha = 0.82; ctx.fill(); ctx.globalAlpha = 1;
+  ctx.fillStyle = 'rgba(246,236,215,0.75)';
+  for (const [x, y] of farPeaks.slice(1, -1)) {
+    if (y > 72) continue;
+    ctx.beginPath();
+    ctx.moveTo(x - 13, y + 15); ctx.lineTo(x, y); ctx.lineTo(x + 13, y + 15);
+    ctx.lineTo(x + 4, y + 11); ctx.lineTo(x, y + 16); ctx.lineTo(x - 5, y + 11);
+    ctx.closePath(); ctx.fill();
+  }
+  // Near ridge, darker, pine silhouettes along its crest.
+  ctx.beginPath(); ctx.moveTo(0, horizon + 6);
+  const nearPeaks = [[0, 118], [150, 88], [310, 120], [470, 92], [640, 122],
+    [800, 94], [965, 120], [1120, 96], [1280, 118]];
+  for (const [x, y] of nearPeaks) ctx.lineTo(x, y);
+  ctx.lineTo(VIEW.width, horizon + 6); ctx.closePath();
+  ctx.fillStyle = w.mid; ctx.fill();
   for (let i = 0; i < 26; i++) {
+    const x = 18 + i * 50 + hash2(i, 9, 4) * 22;
+    const y = 112 + Math.sin(i * 1.7) * 9;
+    pineTree(ctx, x, y + 14, 0.34 + hash2(i, 4, 5) * 0.16, w);
+  }
+  // Rolling hills the village sits on.
+  ctx.beginPath();
+  ctx.moveTo(0, horizon + 16);
+  ctx.quadraticCurveTo(240, horizon - 22, 520, horizon + 4);
+  ctx.quadraticCurveTo(820, horizon + 26, 1060, horizon - 6);
+  ctx.quadraticCurveTo(1190, horizon - 20, VIEW.width, horizon + 8);
+  ctx.lineTo(VIEW.width, horizon + 60); ctx.lineTo(0, horizon + 60);
+  ctx.closePath(); ctx.fillStyle = w.hill; ctx.fill();
+  // Village skyline along the horizon: houses with pitched roofs and lit
+  // windows, bases hidden behind the battlefield apron, roofs in the sky.
+  for (let i = 0; i < 17; i++) {
+    const hx = 8 + i * 76 + hash2(i, 2, 6) * 18;
+    const hw = 40 + hash2(i, 6, 7) * 26;
+    const hh = 30 + hash2(i, 8, 8) * 24;
+    villageHouse(ctx, hx, horizon + 14, hw, hh, w, i + 1);
+    if (i % 3 === 0) {
+      ctx.fillStyle = 'rgba(246,236,215,0.20)';
+      for (let k = 0; k < 3; k++) {
+        const drift = Math.sin(t * 0.7 + i + k) * 3;
+        ctx.beginPath();
+        ctx.ellipse(hx + hw * 0.72 + drift + k * 4, horizon + 14 - hh * 1.55 - k * 9,
+          5 + k * 3, 3.4 + k * 1.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  // Clock tower landmark in the sky gap right of the turn-order bar.
+  const tx = 992, tBase = horizon + 16;
+  ctx.fillStyle = w.tower; ctx.fillRect(tx, tBase - 86, 30, 86);
+  ctx.fillStyle = 'rgba(255,220,180,0.12)'; ctx.fillRect(tx + 19, tBase - 86, 11, 86);
+  ctx.beginPath();
+  ctx.moveTo(tx - 5, tBase - 86); ctx.lineTo(tx + 15, tBase - 118); ctx.lineTo(tx + 35, tBase - 86);
+  ctx.closePath(); ctx.fillStyle = w.roof; ctx.fill();
+  ctx.beginPath(); ctx.arc(tx + 15, tBase - 66, 9.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(246,236,215,0.97)'; ctx.fill();
+  ctx.strokeStyle = '#3a2a20'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(tx + 15, tBase - 66); ctx.lineTo(tx + 15, tBase - 73);
+  ctx.moveTo(tx + 15, tBase - 66); ctx.lineTo(tx + 20, tBase - 63);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,198,106,0.95)';
+  ctx.fillRect(tx + 12, tBase - 40, 6, 9); ctx.fillRect(tx + 12, tBase - 20, 6, 9);
+  // Ground plane around the battlefield: meadow receding to the horizon,
+  // so the board sits IN a world instead of floating over a gradient.
+  const ground = ctx.createLinearGradient(0, horizon, 0, VIEW.height);
+  ground.addColorStop(0, w.groundFar);
+  ground.addColorStop(0.55, w.groundNear);
+  ground.addColorStop(1, w.groundNear);
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, horizon + 26, VIEW.width, VIEW.height - horizon - 26);
+  // Meadow texture: speckles + tufts, larger toward the camera.
+  for (let i = 0; i < 130; i++) {
+    const x = hash2(i, 12, 9) * VIEW.width;
+    const y = horizon + 34 + hash2(i, 14, 10) * 500;
+    const sc = 0.5 + (y - horizon) / 560;
+    ctx.fillStyle = hash2(i, 16, 11) > 0.82
+      ? 'rgba(255,170,110,0.75)' : 'rgba(16,34,18,0.35)';
+    ctx.beginPath(); ctx.ellipse(x, y, 3.4 * sc, 1.5 * sc, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  // Side scenery in the wedges the angled board leaves open: a hamlet and
+  // pines lower-left, pines upper-right, scaled by depth. All behind the
+  // board slab, never over the play area.
+  villageHouse(ctx, 18, 402, 58, 46, w, 31);
+  villageHouse(ctx, 66, 452, 48, 38, w, 32);
+  villageHouse(ctx, 8, 520, 66, 52, w, 33);
+  pineTree(ctx, 96, 402, 1.05, w); pineTree(ctx, 40, 330, 0.8, w);
+  pineTree(ctx, 122, 492, 1.25, w); pineTree(ctx, 58, 606, 1.5, w);
+  pineTree(ctx, 1218, 252, 0.85, w); pineTree(ctx, 1252, 336, 1.1, w);
+  pineTree(ctx, 1196, 196, 0.62, w);
+  // Foreground strip below the slab: a dirt path to the field, fence
+  // posts and flowers, framing the bottom of the world.
+  ctx.beginPath();
+  ctx.moveTo(596, 642); ctx.lineTo(632, 626); ctx.lineTo(704, 626); ctx.lineTo(756, 642);
+  ctx.closePath(); ctx.fillStyle = 'rgba(176,154,109,0.55)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(90,64,40,0.9)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  for (const [fx, fy] of [[210, 632], [286, 626], [362, 621], [438, 617],
+      [880, 617], [956, 621], [1032, 626], [1108, 632]]) {
+    ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx, fy - 22); ctx.stroke();
+  }
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(198, 618); ctx.lineTo(450, 604); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(868, 604); ctx.lineTo(1120, 618); ctx.stroke();
+  for (let i = 0; i < 34; i++) {
+    const x = 24 + hash2(i, 20, 12) * 1230;
+    const y = 631 + hash2(i, 22, 13) * 9;
+    ctx.fillStyle = ['rgba(255,170,110,0.9)', 'rgba(246,236,215,0.85)', 'rgba(255,120,140,0.85)'][i % 3];
+    ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+  // Drifting embers over everything, sparse.
+  for (let i = 0; i < 20; i++) {
     const x = (i * 173 + t * (12 + (i % 5) * 4)) % VIEW.width;
     const y = 640 - ((i * 97 + t * 22) % 560);
-    ctx.fillStyle = `rgba(255,${150 + (i % 4) * 24},80,${0.35 + (i % 3) * 0.2})`;
-    ctx.beginPath(); ctx.arc(x, y, 1.6 + (i % 3), 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = `rgba(255,${150 + (i % 4) * 24},80,${0.3 + (i % 3) * 0.18})`;
+    ctx.beginPath(); ctx.arc(x, y, 1.5 + (i % 3) * 0.8, 0, Math.PI * 2); ctx.fill();
   }
+  // Gentle vignette pulls the eye to the field.
+  const vig = ctx.createRadialGradient(640, 380, 420, 640, 380, 860);
+  vig.addColorStop(0, 'rgba(10,6,20,0)');
+  vig.addColorStop(1, 'rgba(10,6,20,0.34)');
+  ctx.fillStyle = vig; ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 }
 
 function tilePolygon(ctx, gx, gy, elev) {
@@ -185,53 +392,234 @@ function tilePolygon(ctx, gx, gy, elev) {
   return o;
 }
 
+/** Terrain dressing drawn on the tile top, behind the row's units. */
+function drawTileDecor(ctx, ui, ch, gx, gy) {
+  const w = worldOf(ui);
+  const terr = TERRAIN[ch];
+  const c = tileCenter(gx, gy, terr.elev);
+  const t = ui.time;
+  const r1 = hash2(gx, gy, 21), r2 = hash2(gx, gy, 22);
+  if (ch === 'F') {
+    // Pines hug the back corners so the unit owns the tile centre.
+    pineTree(ctx, c.x - 27, c.y + 5, 0.95, w);
+    pineTree(ctx, c.x + 29, c.y + 2, 1.08, w);
+    pineTree(ctx, c.x + 4, c.y - 8, 0.64, w);
+  } else if (ch === 'H') {
+    // Contour rings + crest rocks at the back edge.
+    ctx.strokeStyle = 'rgba(70,58,36,0.45)'; ctx.lineWidth = 2;
+    for (const [rx, ry] of [[34, 13], [23, 9]]) {
+      ctx.beginPath(); ctx.ellipse(c.x, c.y + 4, rx, ry, 0, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    }
+    ctx.fillStyle = '#8a7a63';
+    ctx.beginPath();
+    ctx.moveTo(c.x - 24, c.y - 2); ctx.lineTo(c.x - 10, c.y - 17); ctx.lineTo(c.x + 2, c.y - 4);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#a08a6d';
+    ctx.beginPath();
+    ctx.moveTo(c.x - 10, c.y - 17); ctx.lineTo(c.x + 2, c.y - 4); ctx.lineTo(c.x - 6, c.y - 2);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(122,154,74,0.9)'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(c.x + 14 + i * 8, c.y + 12);
+      ctx.lineTo(c.x + 11 + i * 8, c.y + 3);
+      ctx.stroke();
+    }
+  } else if (ch === 'R') {
+    // Broken back wall with a gap, fallen column, rubble in front corners.
+    ctx.fillStyle = 'rgba(12,10,20,0.30)';
+    ctx.beginPath(); ctx.ellipse(c.x, c.y + 13, 36, 8, 0, 0, Math.PI * 2); ctx.fill();
+    const blocks = [[-34, -20, 22, 26], [-11, -26, 20, 32], [16, -16, 18, 22]];
+    for (const [dx, dy, bw, bh] of blocks) {
+      // Jagged broken top so the wall never reads as a flat slab.
+      ctx.beginPath();
+      ctx.moveTo(c.x + dx, c.y + dy + bh);
+      ctx.lineTo(c.x + dx, c.y + dy + 5);
+      ctx.lineTo(c.x + dx + bw * 0.35, c.y + dy);
+      ctx.lineTo(c.x + dx + bw * 0.62, c.y + dy + 7);
+      ctx.lineTo(c.x + dx + bw, c.y + dy + 2);
+      ctx.lineTo(c.x + dx + bw, c.y + dy + bh);
+      ctx.closePath();
+      ctx.fillStyle = '#6e6484'; ctx.fill();
+      ctx.fillStyle = 'rgba(240,230,255,0.20)';
+      ctx.fillRect(c.x + dx, c.y + dy + 5, bw, 4);
+      ctx.fillStyle = 'rgba(23,18,33,0.35)';
+      ctx.fillRect(c.x + dx, c.y + dy + bh * 0.45, bw, 2);
+      ctx.fillRect(c.x + dx + bw * 0.5, c.y + dy + 6, 2, bh * 0.4);
+    }
+    ctx.fillStyle = '#7d7392';
+    ctx.beginPath(); ctx.ellipse(c.x + 24, c.y + 10, 15, 6, -0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#9a8fa8';
+    for (const [dx, dy, r] of [[-28, 12, 5], [-16, 15, 3.6], [6, 14, 4.2]]) {
+      ctx.beginPath(); ctx.arc(c.x + dx, c.y + dy, r, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (ch === 'W') {
+    // Animated sparkle: dashes drift downstream, foam on both banks.
+    ctx.strokeStyle = 'rgba(220,242,255,0.85)'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      const yy = c.y - 15 + i * 10;
+      const drift = ((t * 26 + hash2(gx, gy + i, 23) * 60) % 56) - 28;
+      const len = 12 + hash2(gx + i, gy, 24) * 14;
+      ctx.globalAlpha = 0.45 + 0.4 * Math.sin(t * 3 + i * 1.9 + gx);
+      ctx.beginPath(); ctx.moveTo(c.x + drift - len / 2, yy); ctx.lineTo(c.x + drift + len / 2, yy); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(235,248,255,0.55)'; ctx.lineWidth = 2;
+    for (const dy of [-21, 21]) {
+      ctx.beginPath();
+      ctx.moveTo(c.x - 42, c.y + dy);
+      ctx.quadraticCurveTo(c.x, c.y + dy + (dy < 0 ? 4 : -4), c.x + 46, c.y + dy);
+      ctx.stroke();
+    }
+  } else if (ch === 'B') {
+    // Plank deck, back rail with posts, low front posts, stone abutments.
+    ctx.strokeStyle = 'rgba(60,44,26,0.55)'; ctx.lineWidth = 2;
+    for (let i = -3; i <= 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(c.x + i * 13 - 5, c.y - 19);
+      ctx.lineTo(c.x + i * 13 + 5, c.y + 19);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#6e5a42';
+    for (const dx of [-40, -14, 14, 40]) ctx.fillRect(c.x + dx - 2.5, c.y - 34, 5, 17);
+    ctx.fillStyle = '#8a7150'; ctx.fillRect(c.x - 45, c.y - 36, 92, 6);
+    ctx.fillStyle = '#6e5a42';
+    for (const dx of [-42, 42]) ctx.fillRect(c.x + dx - 2.5, c.y + 8, 5, 13);
+    ctx.fillStyle = '#7d7468';
+    ctx.beginPath(); ctx.ellipse(c.x - 44, c.y + 16, 9, 6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(c.x + 46, c.y + 16, 9, 6, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (ch === '=') {
+    ctx.fillStyle = 'rgba(90,70,45,0.5)';
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.ellipse(c.x - 30 + hash2(gx, gy, 30 + i) * 62,
+        c.y - 13 + hash2(gx, gy, 40 + i) * 26, 4.6, 2.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Grass: speckles, two corner tufts, the odd ember flower.
+    ctx.fillStyle = 'rgba(20,44,20,0.28)';
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      ctx.ellipse(c.x - 34 + hash2(gx, gy, 50 + i) * 70,
+        c.y - 15 + hash2(gx, gy, 60 + i) * 30, 2.8, 1.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(38,96,46,0.85)'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    for (const dx of [-30 + r1 * 10, 24 + r2 * 8]) {
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(c.x + dx + i * 3, c.y + 14);
+        ctx.lineTo(c.x + dx + i * 5, c.y + 5);
+        ctx.stroke();
+      }
+    }
+    if (r1 > 0.74) {
+      ctx.fillStyle = '#ff9a5c';
+      ctx.beginPath(); ctx.arc(c.x + (r2 - 0.5) * 44, c.y + 8, 3.1, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
 function drawBoard(ctx, ui) {
   const { state } = ui;
-  // Ground slab under the whole board.
-  const tl = tileOrigin(0, 0), br = tileOrigin(BOARD.cols - 1, BOARD.rows - 1);
+  const w = worldOf(ui);
+  const fills = tileFills(ui);
+  // True board parallelogram (shear included) + a grass apron around it.
+  const tl = tileOrigin(0, 0);
+  const tr = { x: tl.x + BOARD.cols * BOARD.tileW, y: tl.y };
+  const bl = tileOrigin(0, BOARD.rows);
+  const br = { x: bl.x + BOARD.cols * BOARD.tileW, y: bl.y };
+  const apron = [
+    { x: tl.x - 20, y: tl.y - 15 }, { x: tr.x + 18, y: tr.y - 15 },
+    { x: br.x + 20, y: br.y + 14 }, { x: bl.x - 18, y: bl.y + 14 },
+  ];
+  // Cast shadow onto the meadow, then the earth cliff under the front edge.
   ctx.beginPath();
-  ctx.moveTo(tl.x - 26, tl.y - 14);
-  ctx.lineTo(br.x + BOARD.tileW + 40, tl.y - 14);
-  ctx.lineTo(br.x + BOARD.tileW + BOARD.shear + 56, br.y + BOARD.tileH + 30);
-  ctx.lineTo(tl.x + BOARD.shear - 10, br.y + BOARD.tileH + 30);
+  ctx.moveTo(apron[3].x + 8, apron[3].y + 34);
+  ctx.lineTo(apron[2].x + 8, apron[2].y + 34);
+  ctx.lineTo(apron[2].x, apron[2].y);
+  ctx.lineTo(apron[3].x, apron[3].y);
+  ctx.closePath(); ctx.fillStyle = 'rgba(8,14,10,0.42)'; ctx.fill();
+  const cliff = ctx.createLinearGradient(0, apron[3].y, 0, apron[3].y + 34);
+  cliff.addColorStop(0, '#6b5138'); cliff.addColorStop(0.45, '#543e2a'); cliff.addColorStop(1, '#3c2c1e');
+  ctx.beginPath();
+  ctx.moveTo(apron[3].x, apron[3].y);
+  ctx.lineTo(apron[2].x, apron[2].y);
+  ctx.lineTo(apron[2].x, apron[2].y + 32);
+  ctx.lineTo(apron[3].x, apron[3].y + 32);
+  ctx.closePath(); ctx.fillStyle = cliff; ctx.fill();
+  ctx.strokeStyle = 'rgba(30,20,12,0.55)'; ctx.lineWidth = 2;
+  for (const dy of [11, 22]) {
+    ctx.beginPath();
+    ctx.moveTo(apron[3].x + 6, apron[3].y + dy);
+    ctx.lineTo(apron[2].x - 6, apron[2].y + dy);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(160,140,110,0.8)';
+  for (let i = 0; i < 16; i++) {
+    const x = apron[3].x + 30 + hash2(i, 3, 71) * (apron[2].x - apron[3].x - 60);
+    ctx.beginPath();
+    ctx.ellipse(x, apron[3].y + 8 + hash2(i, 5, 72) * 18, 5, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Apron top: mown grass ring with a warm rim light on the back edge.
+  ctx.beginPath();
+  ctx.moveTo(apron[0].x, apron[0].y);
+  for (const pt of apron.slice(1)) ctx.lineTo(pt.x, pt.y);
   ctx.closePath();
-  ctx.fillStyle = '#2e4630';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(232,179,75,0.5)';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
+  ctx.fillStyle = w.groundFar; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,205,140,0.55)'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(apron[0].x, apron[0].y); ctx.lineTo(apron[1].x, apron[1].y); ctx.stroke();
+  ctx.strokeStyle = 'rgba(232,179,75,0.35)'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(apron[0].x, apron[0].y);
+  for (const pt of apron.slice(1)) ctx.lineTo(pt.x, pt.y);
+  ctx.closePath(); ctx.stroke();
 
   for (let gy = 0; gy < BOARD.rows; gy++) {
     for (let gx = 0; gx < BOARD.cols; gx++) {
       const ch = terrainCharAt(state, gx, gy);
       const terr = TERRAIN[ch];
       const o = tileOrigin(gx, gy);
-      // Raised / sunken side face first.
+      // Raised / sunken side faces (front + right) so elevation reads in 3D.
       if (terr.elev !== 0) {
         const lift = terr.elev * BOARD.elevStep;
+        const front = terr.elev > 0 ? (ch === 'R' ? '#5f5570' : '#6b5a3e') : '#1d5a8a';
+        const side = terr.elev > 0 ? (ch === 'R' ? '#4c435c' : '#57482f') : '#174a73';
+        ctx.beginPath();
+        ctx.moveTo(o.x + BOARD.tileW, o.y - lift);
+        ctx.lineTo(o.x + BOARD.tileW + BOARD.shear, o.y + BOARD.tileH - lift);
+        ctx.lineTo(o.x + BOARD.tileW + BOARD.shear, o.y + BOARD.tileH);
+        ctx.lineTo(o.x + BOARD.tileW, o.y);
+        ctx.closePath(); ctx.fillStyle = side; ctx.fill();
         ctx.beginPath();
         ctx.moveTo(o.x + BOARD.shear, o.y + BOARD.tileH - lift);
         ctx.lineTo(o.x + BOARD.tileW + BOARD.shear, o.y + BOARD.tileH - lift);
         ctx.lineTo(o.x + BOARD.tileW + BOARD.shear, o.y + BOARD.tileH);
         ctx.lineTo(o.x + BOARD.shear, o.y + BOARD.tileH);
-        ctx.closePath();
-        ctx.fillStyle = terr.elev > 0 ? '#5d4f3a' : '#1d5a8a';
-        ctx.fill();
+        ctx.closePath(); ctx.fillStyle = front; ctx.fill();
       }
       tilePolygon(ctx, gx, gy, terr.elev);
-      const fills = TILE_FILL[ch];
-      ctx.fillStyle = fills[(gx + gy) % 2];
+      if (ch === 'W') {
+        const c = tileCenter(gx, gy, terr.elev);
+        const river = ctx.createLinearGradient(c.x, c.y - 26, c.x, c.y + 26);
+        const riverCols = [['#3d96d8', '#1f639e'], ['#2e8a8a', '#1c5c66'], ['#c96a3a', '#8a3a24']];
+        const rc = riverCols[state.mapIndex] || riverCols[0];
+        river.addColorStop(0, rc[0]); river.addColorStop(1, rc[1]);
+        ctx.fillStyle = river;
+      } else {
+        ctx.fillStyle = fills[ch][(gx + gy) % 2];
+      }
       ctx.fill();
-      ctx.strokeStyle = 'rgba(23,18,33,0.28)';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = 'rgba(23,18,33,0.20)';
+      ctx.lineWidth = 1.3;
       ctx.stroke();
     }
     // Decoration for this row, then range overlay, then the row's units:
-    // trees stand behind the heroes on their own row, never over the overlay.
+    // Y-sort by row (front rows last) so units overlap like one ground plane.
     for (let gx = 0; gx < BOARD.cols; gx++) {
-      const ch = terrainCharAt(state, gx, gy);
-      const c = tileCenter(gx, gy, TERRAIN[ch].elev);
-      drawTerrainDecor(ctx, ch, c.x, c.y + 8, gx, gy, ui.time);
+      drawTileDecor(ctx, ui, terrainCharAt(state, gx, gy), gx, gy);
     }
     drawOverlayRow(ctx, ui, gy);
     const rowUnits = state.units
@@ -239,25 +627,50 @@ function drawBoard(ctx, ui) {
       .sort((a, b) => a.x - b.x);
     for (const unit of rowUnits) drawUnit(ctx, ui, unit);
   }
+  // Name plates last, topmost: no body ever covers another unit's plate.
+  drawUnitPlates(ctx, ui);
+}
+
+function insetTilePath(ctx, gx, gy, elev, inset) {
+  const o = tileOrigin(gx, gy);
+  const lift = elev * BOARD.elevStep;
+  const pts = [
+    [o.x, o.y - lift], [o.x + BOARD.tileW, o.y - lift],
+    [o.x + BOARD.tileW + BOARD.shear, o.y + BOARD.tileH - lift],
+    [o.x + BOARD.shear, o.y + BOARD.tileH - lift],
+  ];
+  const cx = pts.reduce((a, p) => a + p[0], 0) / 4;
+  const cy = pts.reduce((a, p) => a + p[1], 0) / 4;
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => {
+    const px = x + (cx - x) * inset, py = y + (cy - y) * inset;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.closePath();
 }
 
 function drawOverlayRow(ctx, ui, gy) {
   const { state } = ui;
-  // Danger overlay first, under the move/attack ranges: where the enemy
-  // can hurt you next phase, deepening where several foes overlap.
-  // Toggled with T; computed in threat.js from real movement ranges.
+  // Danger overlay first, under move/attack: a translucent warning tint
+  // with a hatch on overlap tiles — never a red wash hiding the terrain.
   if (ui.showThreat && ui.threat) {
     for (let gx = 0; gx < BOARD.cols; gx++) {
       const entry = ui.threat.get(key(gx, gy));
       if (!entry) continue;
       const terr = terrainAt(state, gx, gy);
-      tilePolygon(ctx, gx, gy, terr.elev);
-      ctx.fillStyle = threatFill(entry.count);
+      insetTilePath(ctx, gx, gy, terr.elev, 0.045);
+      ctx.fillStyle = entry.count >= 3 ? 'rgba(255,52,40,0.22)'
+        : entry.count === 2 ? 'rgba(255,96,48,0.13)' : 'rgba(255,150,60,0.07)';
       ctx.fill();
+      if (entry.count >= 2) {
+        ctx.strokeStyle = entry.count >= 3 ? 'rgba(255,90,80,0.8)' : 'rgba(255,150,90,0.4)';
+        ctx.lineWidth = entry.count >= 3 ? 2.2 : 1.4;
+        ctx.stroke();
+      }
       if (entry.count >= 3) {
         const c = tileCenter(gx, gy, terr.elev);
-        text(ctx, '!', c.x, c.y + 5, {
-          size: 17, bold: true, align: 'center', color: '#ffe9e9',
+        text(ctx, '!', c.x + 30, c.y + 12, {
+          size: 16, bold: true, align: 'center', color: '#ffe9e9',
         });
       }
     }
@@ -268,16 +681,16 @@ function drawOverlayRow(ctx, ui, gy) {
     const inAttack = ui.attackTiles && ui.attackTiles.has(k);
     if (!inMove && !inAttack) continue;
     const terr = terrainAt(state, gx, gy);
-    tilePolygon(ctx, gx, gy, terr.elev);
-    ctx.fillStyle = inMove ? PALETTE.heroBlueSoft : PALETTE.foeRedSoft;
+    insetTilePath(ctx, gx, gy, terr.elev, 0.06);
+    ctx.fillStyle = inMove ? 'rgba(63,140,255,0.24)' : 'rgba(255,77,77,0.15)';
     ctx.fill();
-    ctx.strokeStyle = inMove ? 'rgba(125,180,255,0.95)' : 'rgba(255,120,120,0.9)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = inMove ? 'rgba(150,200,255,0.85)' : 'rgba(255,140,140,0.55)';
+    ctx.lineWidth = inMove ? 2 : 1.5;
     ctx.stroke();
     const c = tileCenter(gx, gy, terr.elev);
     ctx.beginPath();
-    ctx.arc(c.x, c.y, inMove ? 4 : 3, 0, Math.PI * 2);
-    ctx.fillStyle = inMove ? '#bcd8ff' : '#ffc4c4';
+    ctx.arc(c.x, c.y + 13, inMove ? 4 : 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = inMove ? '#d6e9ff' : '#ffd2d2';
     ctx.fill();
   }
   // Hover / keyboard cursor outlines.
@@ -296,7 +709,7 @@ function drawOverlayRow(ctx, ui, gy) {
       if (step.y !== gy) continue;
       const terr = terrainAt(state, step.x, step.y);
       const c = tileCenter(step.x, step.y, terr.elev);
-      ctx.beginPath(); ctx.arc(c.x, c.y, 7, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(c.x, c.y + 12, 7, 0, Math.PI * 2);
       ctx.fillStyle = '#ffd76a'; ctx.fill();
       ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 2; ctx.stroke();
     }
@@ -305,24 +718,30 @@ function drawOverlayRow(ctx, ui, gy) {
 
 function drawUnit(ctx, ui, unit) {
   const pos = unitScreenPos(ui.state, unit);
-  const scale = CLASSES[unit.cls].scale || 1;
+  const scale = (CLASSES[unit.cls].scale || 1) * depthScale(unit);
   const acted = unit.side === 'player' && unit.acted && ui.state.phase === 'player';
   ctx.save();
   ctx.globalAlpha = unit.fade;
-  // Ground shadow + side ring.
+  // Contact shadow: soft outer pool + darker core hugging the feet,
+  // thrown lower-left by the upper-right sun. Nothing floats.
   ctx.beginPath();
-  ctx.ellipse(pos.x, pos.y + 4, 34 * scale, 11 * scale, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(10,20,10,0.4)';
+  ctx.ellipse(pos.x - 5, pos.y + 6, 40 * scale, 12.5 * scale, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(10,20,10,0.30)';
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(pos.x, pos.y + 4, 36 * scale, 12 * scale, 0, 0, Math.PI * 2);
+  ctx.ellipse(pos.x - 2, pos.y + 5, 30 * scale, 9 * scale, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(8,16,8,0.45)';
+  ctx.fill();
+  // Side ring on the ground plane.
+  ctx.beginPath();
+  ctx.ellipse(pos.x, pos.y + 5, 36 * scale, 11.5 * scale, 0, 0, Math.PI * 2);
   ctx.strokeStyle = unit.side === 'player' ? 'rgba(125,180,255,0.9)' : 'rgba(255,110,110,0.9)';
   ctx.lineWidth = ui.selected === unit ? 4 : 2.5;
   ctx.stroke();
   if (ui.selected === unit) {
     const pulse = 1 + Math.sin(ui.time * 5) * 0.06;
     ctx.beginPath();
-    ctx.ellipse(pos.x, pos.y + 4, 44 * scale * pulse, 15 * scale * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(pos.x, pos.y + 5, 44 * scale * pulse, 14.5 * scale * pulse, 0, 0, Math.PI * 2);
     ctx.strokeStyle = '#ffd76a';
     ctx.lineWidth = 3;
     ctx.stroke();
@@ -330,11 +749,10 @@ function drawUnit(ctx, ui, unit) {
   if (ui.targetable && ui.targetable.has(unit.id)) {
     const pulse = 1 + Math.sin(ui.time * 7) * 0.1;
     ctx.beginPath();
-    ctx.ellipse(pos.x, pos.y + 4, 46 * scale * pulse, 16 * scale * pulse, 0, 0, Math.PI * 2);
+    ctx.ellipse(pos.x, pos.y + 5, 46 * scale * pulse, 15 * scale * pulse, 0, 0, Math.PI * 2);
     ctx.strokeStyle = '#ff4d4d';
     ctx.lineWidth = 4;
     ctx.stroke();
-    // Crosshair over the target.
     const cy = pos.y - 62 * scale;
     ctx.strokeStyle = '#ff4d4d';
     ctx.lineWidth = 3;
@@ -349,78 +767,158 @@ function drawUnit(ctx, ui, unit) {
 
   ctx.save();
   if (acted) ctx.globalAlpha = unit.fade * 0.55;
-  ctx.translate(pos.x + unit.lunge * unit.facing, pos.y);
-  drawUnitBody(ctx, unit, {
-    t: ui.time,
-    moving: ui.movingUnitId === unit.id,
-    attacking: ui.attackingUnitId === unit.id,
-  });
+  ctx.translate(pos.x + unit.lunge * unit.facing, pos.y + 4);
+  // Sprite hook: when the parent integrates rendered sprites as
+  // window.__emberSprites[cls] (image/canvas, feet at bottom-centre),
+  // draw it depth-scaled and flipped by facing; else the canvas body.
+  const attacking = ui.attackingUnitId === unit.id;
+  const sprite = (typeof window !== 'undefined' && window.__emberSprites)
+    ? (attacking && window.__emberSprites[unit.cls + ':attack']
+      ? window.__emberSprites[unit.cls + ':attack']
+      : window.__emberSprites[unit.cls]) : null;
+  if (sprite && sprite.width > 0) {
+    const h = 205 * scale;
+    const wdt = h * (sprite.width / sprite.height);
+    const bob = ui.movingUnitId === unit.id
+      ? Math.abs(Math.sin(ui.time * 14 + unit.seedPhase)) * 4
+      : Math.sin(ui.time * 2.2 + unit.seedPhase) * 1.6;
+    ctx.scale(unit.facing, 1);
+    // Feet anchor at 80.21% of sprite height: plant feet on the tile.
+    ctx.drawImage(sprite, -wdt / 2, -h * 0.8021 - bob, wdt, h);
+  } else {
+    ctx.scale(depthScale(unit), depthScale(unit));
+    drawUnitBody(ctx, unit, {
+      t: ui.time,
+      moving: ui.movingUnitId === unit.id,
+      attacking: ui.attackingUnitId === unit.id,
+    });
+  }
   ctx.restore();
 
   if (unit.flash > 0) {
-    ctx.save();
-    ctx.globalAlpha = Math.min(0.75, unit.flash);
-    ctx.translate(pos.x, pos.y);
-    ctx.globalCompositeOperation = 'source-atop';
-    ctx.restore();
     ctx.beginPath();
     ctx.ellipse(pos.x, pos.y - 58 * scale, 34 * scale, 58 * scale, 0, 0, Math.PI * 2);
     ctx.fillStyle = `rgba(255,80,60,${Math.min(0.4, unit.flash * 0.5)})`;
     ctx.fill();
   }
+  ctx.restore();
+}
 
-  // Name + HP plate.
-  if (unit.alive) {
-    const plateW = Math.max(78, unit.name.length * 7.4 + 16);
-    const px = pos.x - plateW / 2;
-    const py = pos.y - 138 * scale - 16;
-    rr(ctx, px, py, plateW, 30, 8);
-    ctx.fillStyle = 'rgba(20,14,34,0.88)';
+/**
+ * Name + HP plates, laid out as one set so clusters never collide:
+ * priority units (selected / hovered / heroes) claim their slot first,
+ * others stagger upward in lanes; crowded non-selected enemies collapse
+ * to an HP bar with status dots. Selected/hovered always show in full.
+ */
+function drawUnitPlates(ctx, ui) {
+  const units = ui.state.units.filter((u) => u.alive);
+  const priority = (u) => (ui.selected === u || ui.hoverUnit === u ? 0
+    : u.side === 'player' ? 1 : 2);
+  const items = units.map((unit) => {
+    const pos = unitScreenPos(ui.state, unit);
+    const scale = (CLASSES[unit.cls].scale || 1) * depthScale(unit);
+    ctx.font = `700 13px ${FONT}`;
+    const nameW = ctx.measureText(unit.name).width;
+    const plateW = Math.max(72, Math.min(168, nameW + 22));
+    return {
+      unit, pos, scale, plateW, full: true,
+      baseY: pos.y - 134 * scale - 15, dy: 0, pri: priority(unit),
+    };
+  });
+  // Greedy lane assignment against already-placed plate rects.
+  const placed = [];
+  const tryLanes = (item, plateW, h) => {
+    for (const dy of [0, -34, -68, -102]) {
+      const rect = {
+        x: Math.max(6, Math.min(VIEW.width - plateW - 6, item.pos.x - plateW / 2)),
+        y: item.baseY + dy, w: plateW, h,
+      };
+      const clash = placed.some((r) => rect.x < r.x + r.w + 4 && rect.x + rect.w + 4 > r.x
+        && rect.y < r.y + r.h + 3 && rect.y + rect.h + 3 > r.y);
+      if (!clash) return rect;
+    }
+    return null;
+  };
+  for (const item of [...items].sort((a, b) => a.pri - b.pri || a.baseY - b.baseY)) {
+    item.rect = tryLanes(item, item.plateW, 29);
+    if (!item.rect && item.pri === 2) {
+      // Crowded foe with no lane for its name: HP bar + status dots only.
+      item.full = false;
+      item.rect = tryLanes(item, 62, 15)
+        || { x: Math.max(6, item.pos.x - 31), y: item.baseY - 102, w: 62, h: 15 };
+    }
+    if (!item.rect) {
+      item.rect = {
+        x: Math.max(6, Math.min(VIEW.width - item.plateW - 6, item.pos.x - item.plateW / 2)),
+        y: item.baseY - 102, w: item.plateW, h: 29,
+      };
+    }
+    placed.push(item.rect);
+  }
+  // Draw back-to-front; priority plates last so they sit on top.
+  for (const item of [...items].sort((a, b) => b.pri - a.pri || a.pos.y - b.pos.y)) {
+    const { unit, pos, rect, full } = item;
+    ctx.save();
+    ctx.globalAlpha = unit.fade;
+    // Leader tick from plate to head when staggered away from the unit.
+    if (rect.y + rect.h < pos.y - 120 * item.scale) {
+      ctx.strokeStyle = 'rgba(246,236,215,0.5)'; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(pos.x, rect.y + rect.h);
+      ctx.lineTo(pos.x, pos.y - 118 * item.scale);
+      ctx.stroke();
+    }
+    rr(ctx, rect.x, rect.y, rect.w, rect.h, 8);
+    ctx.fillStyle = 'rgba(20,14,34,0.90)';
     ctx.fill();
     ctx.strokeStyle = unit.side === 'player' ? '#7db4ff' : '#ff8a8a';
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = ui.selected === unit || ui.hoverUnit === unit ? 2.6 : 1.7;
     ctx.stroke();
-    text(ctx, unit.name, pos.x, py + 10, { size: 13.5, bold: true, align: 'center' });
-    hpBar(ctx, px + 7, py + 19, plateW - 14, unit, 7);
-    // Status badges ride above the plate as small labelled pills, so a
-    // burning or marked unit is readable at board scale without opening
-    // its card. Colours match the floater that applied the effect.
     const badges = [];
     if (unit.status && unit.status.burning > 0) badges.push(['BURN', '#ff8a3c']);
     if (unit.status && unit.status.marked > 0) badges.push(['MARK', '#ff4dd2']);
     if (unit.status && unit.status.inspired > 0) badges.push(['INSPIRED', '#52e08a']);
     if (unit.guarding) badges.push(['SHIELD', '#7db4ff']);
-    if (badges.length) {
-      const badgeW = 52;
-      let bx = pos.x - (badges.length * (badgeW + 4) - 4) / 2;
-      for (const [label, color] of badges) {
-        rr(ctx, bx, py - 20, badgeW, 15, 7);
-        ctx.fillStyle = 'rgba(20,14,34,0.9)';
-        ctx.fill();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-        text(ctx, label, bx + badgeW / 2, py - 9, {
-          size: 9.5, bold: true, align: 'center', color,
+    if (full) {
+      const size = fitSize(ctx, unit.name, rect.w - 14, 13.5, true);
+      text(ctx, unit.name, pos.x, rect.y + 9.5, { size, bold: true, align: 'center' });
+      hpBar(ctx, rect.x + 7, rect.y + 18, rect.w - 14, unit, 7);
+      if (badges.length) {
+        ctx.font = `700 9.5px ${FONT}`;
+        const widths = badges.map(([label]) => ctx.measureText(label).width + 14);
+        let bx = pos.x - (widths.reduce((a, b) => a + b, 0) + (badges.length - 1) * 4) / 2;
+        badges.forEach(([label, color], i) => {
+          rr(ctx, bx, rect.y - 19, widths[i], 15, 7);
+          ctx.fillStyle = 'rgba(20,14,34,0.92)'; ctx.fill();
+          ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.stroke();
+          text(ctx, label, bx + widths[i] / 2, rect.y - 8.5, {
+            size: 9.5, bold: true, align: 'center', color,
+          });
+          bx += widths[i] + 4;
         });
-        bx += badgeW + 4;
       }
+    } else {
+      hpBar(ctx, rect.x + 6, rect.y + 4, rect.w - 12, unit, 7);
+      badges.forEach(([, color], i) => {
+        ctx.beginPath();
+        ctx.arc(rect.x + rect.w - 4 - i * 11, rect.y - 5, 4, 0, Math.PI * 2);
+        ctx.fillStyle = color; ctx.fill();
+        ctx.strokeStyle = 'rgba(20,14,34,0.9)'; ctx.lineWidth = 1.4; ctx.stroke();
+      });
     }
     if (ui.selected === unit) {
       const bounce = Math.sin(ui.time * 6) * 4;
+      const ay = rect.y - (badges.length ? 22 : 3) + bounce;
       ctx.beginPath();
-      ctx.moveTo(pos.x - 11, py - 22 + bounce);
-      ctx.lineTo(pos.x + 11, py - 22 + bounce);
-      ctx.lineTo(pos.x, py - 8 + bounce);
+      ctx.moveTo(pos.x - 11, ay - 13);
+      ctx.lineTo(pos.x + 11, ay - 13);
+      ctx.lineTo(pos.x, ay);
       ctx.closePath();
-      ctx.fillStyle = '#ffd76a';
-      ctx.fill();
-      ctx.strokeStyle = PALETTE.ink;
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      ctx.fillStyle = '#ffd76a'; ctx.fill();
+      ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 2; ctx.stroke();
     }
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------
@@ -428,21 +926,20 @@ function drawUnit(ctx, ui, unit) {
 // ---------------------------------------------------------------------------
 function drawTurnOrder(ctx, ui) {
   const order = turnOrder(ui.state);
-  const w = 38, gap = 4;
+  const w = 30, gap = 3;
   const totalW = order.length * (w + gap) - gap;
-  const x0 = VIEW.width / 2 - totalW / 2 + 60;
-  panel(ctx, x0 - 12, 8, totalW + 24, 66);
-  text(ctx, 'TURN ORDER', x0 + totalW / 2, 18, { size: 11, bold: true, align: 'center', color: PALETTE.muted });
+  const x0 = 640 - totalW / 2 + 24;
+  panel(ctx, x0 - 10, 8, totalW + 20, 60);
+  text(ctx, 'TURN ORDER', x0 + totalW / 2, 16, { size: 10.5, bold: true, align: 'center', color: PALETTE.muted });
   order.forEach((unit, i) => {
     const x = x0 + i * (w + gap);
-    const done = unit.acted;
     ctx.save();
-    if (done) ctx.globalAlpha = 0.45;
-    drawPortrait(ctx, unit, x, 26, w, 42, ui.time);
+    if (unit.acted) ctx.globalAlpha = 0.45;
+    drawPortrait(ctx, unit, x, 23, w, 34, ui.time);
     ctx.restore();
-    hpBar(ctx, x + 2, 63, w - 4, unit, 5);
+    hpBar(ctx, x + 2, 59, w - 4, unit, 4.5);
     if (ui.selected === unit) {
-      rr(ctx, x - 2, 24, w + 4, 46, 9);
+      rr(ctx, x - 2, 21, w + 4, 40, 8);
       ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 3; ctx.stroke();
     }
   });
@@ -450,36 +947,48 @@ function drawTurnOrder(ctx, ui) {
 
 function drawUnitCard(ctx, ui, unit, x, y, w, h) {
   panel(ctx, x, y, w, h, unit.side === 'player' ? 'rgba(125,180,255,0.7)' : 'rgba(255,138,138,0.7)');
-  drawPortrait(ctx, unit, x + 12, y + 12, 76, 92, ui.time);
-  text(ctx, unit.name, x + 100, y + 24, { size: 21, bold: true });
-  text(ctx, `${CLASSES[unit.cls].title} · ${CLASSES[unit.cls].weapon}`, x + 100, y + 46,
-    { size: 13, color: PALETTE.muted });
-  text(ctx, `HP ${unit.hp}/${unit.maxHp}`, x + 100, y + 66, { size: 15, bold: true, color: '#aef0c0' });
-  hpBar(ctx, x + 182, y + 61, 126, unit, 11);
+  drawPortrait(ctx, unit, x + 12, y + 10, 68, 82, ui.time);
+  // Ability lives under the portrait; the right column never shares its line.
+  const ability = ABILITIES[unit.ability];
+  if (ability && unit.ability !== 'none') {
+    const ready = unit.cooldown <= 0;
+    const label = ready ? ability.name : `${ability.name} (${unit.cooldown})`;
+    const size = fitSize(ctx, label, 80, 12, true);
+    text(ctx, label, x + 46, y + h - 24, {
+      size, bold: true, align: 'center', color: ready ? '#ffd76a' : PALETTE.muted,
+    });
+    text(ctx, ready ? 'READY' : 'COOLDOWN', x + 46, y + h - 9, {
+      size: 9, bold: true, align: 'center', color: PALETTE.muted,
+    });
+  }
+  const rx = x + 94, rw = w - 94 - 16;
+  const nameSize = fitSize(ctx, unit.name, rw - 118, 21, true);
+  text(ctx, unit.name, rx, y + 22, { size: nameSize, bold: true });
+  text(ctx, `HP ${unit.hp}/${unit.maxHp}`, x + w - 16, y + 22, {
+    size: 15, bold: true, align: 'right', color: '#aef0c0',
+  });
+  const sub = `${CLASSES[unit.cls].title} · ${CLASSES[unit.cls].weapon}`;
+  text(ctx, sub, rx, y + 43, { size: fitSize(ctx, sub, rw - 132, 13), color: PALETTE.muted });
+  hpBar(ctx, x + w - 142, y + 38, 126, unit, 11);
   const bars = [
     ['ATK', unit.atk, 16, '#ff9a5c'], ['DEF', unit.def, 10, '#7db4ff'],
     ['MOV', unit.mov, 7, '#52e0c8'], ['RNG', unit.rangeMax, 3, '#ffd76a'],
     ['SPD', unit.spd, 13, '#c39aff'],
   ];
   bars.forEach(([label, value, max, color], i) => {
-    statBar(ctx, x + 100 + (i % 3) * 118, y + 88 + Math.floor(i / 3) * 24, 52, label, value, max, color);
+    statBar(ctx, rx + (i % 3) * 122, y + 68 + Math.floor(i / 3) * 23, 50, label, value, max, color);
   });
-  const ability = ABILITIES[unit.ability];
-  if (ability && unit.ability !== 'none') {
-    const ready = unit.cooldown <= 0;
-    text(ctx, `${ability.name}${ready ? '' : ` (cooldown ${unit.cooldown})`}`,
-      x + 12, y + h - 14, { size: 13, bold: true, color: ready ? '#ffd76a' : PALETTE.muted });
-  }
-  // Lingering effects and, for foes, the commander's honest intent —
-  // the same planner that will move it, so the telegraph never lies.
+  // One measured bottom line: status and/or enemy intent, ellipsized to fit.
+  const parts = [];
   const labels = statusLabels(unit);
-  if (labels.length) {
-    text(ctx, labels.join(' · '), x + 100, y + h - 14,
-      { size: 12.5, bold: true, color: '#ffb35c' });
-  }
-  if (unit.side === 'enemy' && ui.intentText) {
-    text(ctx, ui.intentText, x + 12, y + h - 34,
-      { size: 12.5, bold: true, color: '#ff9a9a' });
+  if (labels.length) parts.push(labels.join(' · '));
+  if (unit.side === 'enemy' && ui.intentText) parts.push(ui.intentText);
+  if (parts.length) {
+    const line = ellipsize(ctx, parts.join(' — '), rw, 12.5, true);
+    text(ctx, line, rx, y + h - 15, {
+      size: 12.5, bold: true,
+      color: unit.side === 'enemy' && ui.intentText ? '#ff9a9a' : '#ffb35c',
+    });
   }
 }
 
@@ -491,7 +1000,7 @@ function drawMinimap(ctx, ui, x, y) {
   for (let gy = 0; gy < BOARD.rows; gy++) {
     for (let gx = 0; gx < BOARD.cols; gx++) {
       const terrCh = terrainCharAt(ui.state, gx, gy);
-      ctx.fillStyle = TILE_FILL[terrCh][0];
+      ctx.fillStyle = tileFills(ui)[terrCh][0];
       ctx.fillRect(x + gx * cw, y + gy * ch, cw - 1, ch - 1);
     }
   }
@@ -637,15 +1146,17 @@ function drawFloaters(ctx, ui) {
 function drawBattleHud(ctx, ui) {
   const { state } = ui;
   // Objective, top-left.
-  panel(ctx, 14, 8, 452, 66);
-  text(ctx, state.map.name.toUpperCase(), 30, 26, { size: 17, bold: true, color: '#ffd76a', font: FONT_DISPLAY });
-  text(ctx, state.map.objective, 30, 52, { size: 14.5, color: PALETTE.text });
+  panel(ctx, 14, 8, 400, 60);
+  text(ctx, state.map.name.toUpperCase(), 28, 24, { size: 16, bold: true, color: '#ffd76a', font: FONT_DISPLAY });
+  text(ctx, state.map.objective, 28, 48, {
+    size: fitSize(ctx, state.map.objective, 374, 14), color: PALETTE.text,
+  });
   drawTurnOrder(ctx, ui);
   // Turn / phase, top-right.
-  panel(ctx, 1096, 8, 170, 66);
-  text(ctx, `TURN ${state.turn}`, 1181, 26, { size: 18, bold: true, align: 'center', font: FONT_DISPLAY });
+  panel(ctx, 1108, 8, 158, 60);
+  text(ctx, `TURN ${state.turn}`, 1187, 24, { size: 18, bold: true, align: 'center', font: FONT_DISPLAY });
   text(ctx, state.phase === 'player' ? 'YOUR MOVE' : state.phase === 'enemy' ? 'ENEMY PHASE' : 'BATTLE OVER',
-    1181, 52, { size: 14, bold: true, align: 'center', color: state.phase === 'player' ? '#7db4ff' : '#ff8a8a' });
+    1187, 48, { size: 14, bold: true, align: 'center', color: state.phase === 'player' ? '#7db4ff' : '#ff8a8a' });
 
   // Bottom band.
   const focus = ui.hoverUnit || ui.selected;
@@ -662,7 +1173,7 @@ function drawBattleHud(ctx, ui) {
   panel(ctx, 494, 642, 384, 146);
   text(ctx, 'BATTLE LOG', 514, 660, { size: 12, bold: true, color: PALETTE.muted });
   state.log.slice(-5).forEach((line, i) => {
-    text(ctx, line.length > 53 ? line.slice(0, 52) + '…' : line, 514, 684 + i * 21, { size: 13.5, color: i === 4 ? '#fff6e0' : PALETTE.muted });
+    text(ctx, ellipsize(ctx, line, 346, 13.5), 514, 684 + i * 21, { size: 13.5, color: i === 4 ? '#fff6e0' : PALETTE.muted });
   });
 
   // Minimap + terrain readout + End Turn, bottom-right.
@@ -726,11 +1237,11 @@ function optionRow(ctx, ui, idPrefix, label, options, chosen, x, y, w) {
 }
 
 function drawTitle(ctx, ui) {
-  drawBoard(ctx, ui);
+  // Backdrop world (already drawn) is the title scene: village, hills, meadow.
   const grad = ctx.createLinearGradient(0, 0, VIEW.width, VIEW.height);
-  grad.addColorStop(0, 'rgba(18,10,34,0.88)');
-  grad.addColorStop(0.55, 'rgba(18,10,34,0.62)');
-  grad.addColorStop(1, 'rgba(18,10,34,0.86)');
+  grad.addColorStop(0, 'rgba(18,10,34,0.80)');
+  grad.addColorStop(0.55, 'rgba(18,10,34,0.48)');
+  grad.addColorStop(1, 'rgba(18,10,34,0.78)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
 
@@ -907,7 +1418,7 @@ export function drawGame(ctx, ui) {
     const m = ui.shake * 10;
     ctx.translate((Math.random() - 0.5) * m, (Math.random() - 0.5) * m);
   }
-  drawBackdrop(ctx, ui.time);
+  drawBackdrop(ctx, ui.time, ui);
   if (ui.screen === 'title') drawTitle(ctx, ui);
   else if (ui.screen === 'end') drawEnd(ctx, ui);
   else {

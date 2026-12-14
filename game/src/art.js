@@ -960,6 +960,23 @@ export function drawPortrait(ctx, unit, x, y, w, h, t = 0) {
   ctx.fillStyle = grad;
   ctx.fill();
   ctx.clip();
+  const sprite = (typeof window !== 'undefined' && window.__emberSprites)
+    ? window.__emberSprites[unit.cls] : null;
+  if (sprite && sprite.width > 0) {
+    // Bust crop of the rendered sprite: head + shoulders fill the frame.
+    const sw = sprite.width * 0.58;
+    const sh = sprite.height * 0.36;
+    const sx = (sprite.width - sw) / 2;
+    const scale = Math.max(w / sw, h / sh);
+    ctx.drawImage(sprite, sx, sprite.height * 0.27, sw, sh,
+      x + (w - sw * scale) / 2, y + (h - sh * scale) / 2, sw * scale, sh * scale);
+    ctx.restore();
+    rr(ctx, x, y, w, h, 8);
+    ctx.strokeStyle = unit.side === 'player' ? '#7db4ff' : '#ff8a8a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    return;
+  }
   // Shoulders + a scaled-down body so the silhouette reads at small size.
   ctx.translate(x + w / 2, y + h + h * 0.36);
   const s = h / 100;

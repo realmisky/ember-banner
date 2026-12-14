@@ -21,6 +21,9 @@ import { createGamepad } from './gamepad.js';
 import { loadSettings, toggleSetting, settingsSummary } from './settings.js';
 import { downloadBattleLog } from './exportlog.js';
 import { sfx, setMuted, isMuted, startMusic, setMusicMode, stopMusic } from './audio.js';
+import { installSprites } from './sprites.js';
+
+installSprites();
 
 const canvas = document.getElementById('game');
 const statusEl = document.getElementById('status');
