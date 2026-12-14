@@ -19,6 +19,7 @@ import { drawGame, unitScreenPos } from './render.js';
 import { createInput } from './input.js';
 import { createGamepad } from './gamepad.js';
 import { loadSettings, toggleSetting, settingsSummary } from './settings.js';
+import { downloadBattleLog } from './exportlog.js';
 import { sfx, setMuted, isMuted, startMusic, setMusicMode, stopMusic } from './audio.js';
 
 const canvas = document.getElementById('game');
@@ -825,6 +826,9 @@ const inputHandlers = {
     } else if (k === 'r' || k === 'R') {
       ui.settings = toggleSetting(ui.settings, 'reducedMotion');
       announce(settingsSummary(ui.settings));
+    } else if (k === 'l' || k === 'L') {
+      downloadBattleLog(ui.state);
+      announce('Battle log saved as ember-banner-battle-log.txt');
     }
     ui.hover = { gx: cur.gx, gy: cur.gy };
     ui.hoverUnit = unitAt(ui.state, cur.gx, cur.gy);
