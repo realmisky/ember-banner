@@ -1,0 +1,169 @@
+// Ember Banner — static game data: terrain, unit classes, abilities, squads and maps.
+// Everything the rules and renderer need to know about "what exists" lives here;
+// state.js turns it into a live battle and rules.js resolves what happens.
+
+export const TERRAIN = {
+  '.': { name: 'Grassland', cost: 1, cover: 0, def: 0, elev: 0, passable: true,
+         blurb: 'Open ground. No cover.' },
+  '=': { name: 'Old Road', cost: 1, cover: 0, def: 0, elev: 0, passable: true,
+         blurb: 'Fast, open, exposed.' },
+  F: { name: 'Pine Forest', cost: 2, cover: 20, def: 1, elev: 0, passable: true,
+       blurb: 'Cover: attackers -20 Hit. +1 DEF. Costs 2 to enter.' },
+  H: { name: 'High Hill', cost: 2, cover: 10, def: 1, elev: 1, passable: true,
+       blurb: 'High ground: +10 Hit, +1 DMG attacking downhill. Costs 2.' },
+  R: { name: 'Ruined Wall', cost: 1, cover: 15, def: 2, elev: 1, passable: true,
+       blurb: 'Broken stone: attackers -15 Hit. +2 DEF.' },
+  W: { name: 'River', cost: 99, cover: 0, def: 0, elev: -1, passable: false,
+       blurb: 'Deep water. Nobody crosses here.' },
+  B: { name: 'Stone Bridge', cost: 1, cover: 0, def: 0, elev: 0, passable: true,
+       blurb: 'The only way across. A fine place to hold.' },
+};
+
+// Abilities combine on purpose: Guard shields the line, Piercing deletes cover,
+// Fireball punishes clusters, Heal keeps the front standing, Cleave breaks a
+// surrounded foe, Flank Strike rewards a partner standing opposite.
+export const ABILITIES = {
+  guard:   { name: 'Shieldwall', icon: 'SHD', cooldown: 2,
+             blurb: 'Brace: +4 DEF for you, +2 DEF for adjacent allies, until your next turn.' },
+  pierce:  { name: 'Piercing Shot', icon: 'PCE', cooldown: 2,
+             blurb: 'A shot that ignores all cover. +3 DMG.' },
+  fireball:{ name: 'Emberfall', icon: 'FIR', cooldown: 3,
+             blurb: 'Hurl fire at a tile in range: every enemy on it and beside it burns. Ignores cover.' },
+  heal:    { name: 'Mending Light', icon: 'HEAL', cooldown: 1,
+             blurb: 'Restore 14 HP to an ally within 3 tiles.' },
+  cleave:  { name: 'Whirlwind', icon: 'CLV', cooldown: 2,
+             blurb: 'Swing at every adjacent enemy at once.' },
+  flank:   { name: 'Flank Strike', icon: 'FLK', cooldown: 2,
+             blurb: 'Guaranteed critical if an ally stands beside your target. +4 DMG.' },
+  none:    { name: '—', icon: '', cooldown: 0, blurb: '' },
+};
+
+// cls: hp / atk / def / mov / range[min,max] / spd (dodge + turn order) / crit%
+export const CLASSES = {
+  knight:    { title: 'Knight',    hp: 34, atk: 11, def: 7, mov: 4, range: [1, 1], spd: 5,  crit: 5,
+               ability: 'guard', weapon: 'Oathblade & Tower Shield',
+               colors: { main: '#3f6fd8', dark: '#24457f', accent: '#e8b34b', skin: '#f0c297', hair: '#5a3a22' } },
+  archer:    { title: 'Archer',    hp: 24, atk: 10, def: 3, mov: 5, range: [2, 3], spd: 9,  crit: 15,
+               ability: 'pierce', weapon: 'Yew Longbow',
+               colors: { main: '#3e8e4f', dark: '#245c31', accent: '#d9a441', skin: '#e8b088', hair: '#2e4a26' } },
+  mage:      { title: 'Ember Mage', hp: 22, atk: 13, def: 2, mov: 4, range: [1, 2], spd: 6, crit: 10,
+               ability: 'fireball', weapon: 'Cinder Staff',
+               colors: { main: '#7a3fd1', dark: '#4a2385', accent: '#ff7a3c', skin: '#f2c9a4', hair: '#3a2a5e' } },
+  cleric:    { title: 'Cleric',    hp: 26, atk: 8,  def: 4, mov: 4, range: [1, 2], spd: 7,  crit: 5,
+               ability: 'heal', weapon: 'Dawn Mace',
+               colors: { main: '#f2e7c9', dark: '#b89b5e', accent: '#e8b34b', skin: '#f6cf9f', hair: '#e8c85a' } },
+  berserker: { title: 'Berserker', hp: 38, atk: 13, def: 3, mov: 5, range: [1, 1], spd: 6,  crit: 15,
+               ability: 'cleave', weapon: 'Headsman Axe',
+               colors: { main: '#b84a2e', dark: '#7a2d1a', accent: '#3a2a20', skin: '#d99a68', hair: '#c93b2e' } },
+  rogue:     { title: 'Rogue',     hp: 25, atk: 10, def: 3, mov: 6, range: [1, 1], spd: 12, crit: 25,
+               ability: 'flank', weapon: 'Twin Fangs',
+               colors: { main: '#33414f', dark: '#1c242e', accent: '#52e0c8', skin: '#e8b088', hair: '#22262e' } },
+  // Enemy classes: same silhouettes family, ash-and-rust palette.
+  raider:    { title: 'Ash Raider', hp: 28, atk: 10, def: 3, mov: 5, range: [1, 1], spd: 6, crit: 10,
+               ability: 'none', weapon: 'Rusty Axe',
+               colors: { main: '#8a5a34', dark: '#5a3a20', accent: '#c93b2e', skin: '#c98a5a', hair: '#3a2a1c' } },
+  marksman:  { title: 'Brigand Marksman', hp: 22, atk: 10, def: 2, mov: 4, range: [2, 3], spd: 8, crit: 10,
+               ability: 'none', weapon: 'Heavy Crossbow',
+               colors: { main: '#6e5636', dark: '#46371f', accent: '#a83232', skin: '#d99a68', hair: '#2e2118' } },
+  cultist:   { title: 'Hex Cultist', hp: 21, atk: 12, def: 2, mov: 4, range: [1, 2], spd: 6, crit: 10,
+               ability: 'none', weapon: 'Hex Rod',
+               colors: { main: '#3d2b4f', dark: '#241836', accent: '#7ee08a', skin: '#d8b48f', hair: '#1c1428' } },
+  brute:     { title: 'Ogre Brute', hp: 46, atk: 14, def: 4, mov: 3, range: [1, 1], spd: 3, crit: 5,
+               ability: 'none', weapon: 'Tree-Trunk Club', scale: 1.35,
+               colors: { main: '#6e7a4a', dark: '#48522e', accent: '#8a5a34', skin: '#9aa86a', hair: '#3a4028' } },
+  warlord:   { title: 'Ash Warlord', hp: 44, atk: 14, def: 7, mov: 4, range: [1, 1], spd: 7, crit: 15,
+               ability: 'none', weapon: 'Ashen Greatsword', scale: 1.12,
+               colors: { main: '#2e2a38', dark: '#17141f', accent: '#ff4d4d', skin: '#c98a5a', hair: '#17141f' } },
+};
+
+export const SQUADS = [
+  { name: 'Balanced Banner', blurb: 'Sword, bow, fire, light, axe, shadow.',
+    units: [['Ser Kael', 'knight'], ['Mira', 'archer'], ['Sylas', 'mage'],
+            ['Liora', 'cleric'], ['Bram', 'berserker'], ['Nyx', 'rogue']] },
+  { name: 'Iron Vanguard', blurb: 'Two shields up front, steel behind them.',
+    units: [['Ser Kael', 'knight'], ['Dame Runa', 'knight'], ['Bram', 'berserker'],
+            ['Mira', 'archer'], ['Liora', 'cleric'], ['Nyx', 'rogue']] },
+  { name: 'Ember Arcanum', blurb: 'Fire and arrows. Fragile, devastating.',
+    units: [['Sylas', 'mage'], ['Vesper', 'mage'], ['Mira', 'archer'],
+            ['Fenn', 'archer'], ['Ser Kael', 'knight'], ['Liora', 'cleric']] },
+];
+
+export const DIFFICULTIES = [
+  { name: 'Story',  blurb: 'A gentler enemy. Learn the ropes.', foeHp: -4, foeAtk: -2, extra: 0 },
+  { name: 'Normal', blurb: 'The battle as intended.',            foeHp: 0,  foeAtk: 0,  extra: 0 },
+  { name: 'Hard',   blurb: 'Meaner foes, and one more of them.', foeHp: 5,  foeAtk: 2,  extra: 1 },
+];
+
+// Maps are 12x9. Player deploys on the left, the enemy force holds the right.
+// Terrain is the puzzle: a bridge to hold, a forest to ambush from, hills to snipe from.
+export const MAPS = [
+  {
+    name: 'Ember Ford',
+    blurb: 'A river, one bridge, and Ghor the Ashen waiting beyond it.',
+    objective: 'Rout the enemy force — defeat Ghor the Ashen!',
+    rows: [
+      '..FF...W.H..',
+      '.F....W..R..',
+      '....F.W...F.',
+      '..H...B..F..',
+      '.R....W...H.',
+      '....F.W.F...',
+      '..F...W..R..',
+      '.H....W....F',
+      '....FF.W.H..',
+    ],
+    playerSpawns: [[0, 2], [0, 4], [1, 3], [0, 6], [1, 5], [1, 1]],
+    enemies: [
+      ['raider', 8, 2], ['marksman', 10, 1], ['raider', 8, 5],
+      ['cultist', 10, 6], ['brute', 9, 4], ['marksman', 11, 3],
+      ['raider', 9, 7], ['warlord', 10, 4, 'Ghor the Ashen'],
+    ],
+    extraEnemy: ['cultist', 11, 7],
+  },
+  {
+    name: 'Thornwood Pass',
+    blurb: 'Pine forest and broken walls. Cover is everywhere — use it or die in it.',
+    objective: 'Rout the enemy force in the pines!',
+    rows: [
+      '.FF...F...F.',
+      'F..R.FF.R...',
+      '..F....F..H.',
+      '.F..RR...F..',
+      'H...RR..F...',
+      '.F....F..R..',
+      '..F.F...F.F.',
+      '.R..F.H...F.',
+      '.FF...F...F.',
+    ],
+    playerSpawns: [[0, 2], [0, 4], [1, 3], [0, 6], [1, 5], [1, 1]],
+    enemies: [
+      ['raider', 8, 1], ['marksman', 10, 2], ['rogue', 8, 4, 'Ash Cutthroat'],
+      ['cultist', 10, 6], ['raider', 9, 6], ['marksman', 11, 4],
+      ['brute', 9, 3], ['warlord', 10, 4, 'Mother Thorn'],
+    ],
+    extraEnemy: ['raider', 11, 7],
+  },
+  {
+    name: 'Ashen Keep Yard',
+    blurb: 'A ruined courtyard, a moat, and a warlord who does not retreat.',
+    objective: 'Storm the yard — defeat the Ash Warlord!',
+    rows: [
+      '..R..WW..R..',
+      '.F...WW...F.',
+      '....RBB.R...',
+      '.H...WW...H.',
+      '..F..WW..F..',
+      '....RWW.R...',
+      '.R...WW...R.',
+      '..H..WW..H..',
+      '....FWW.F...',
+    ],
+    playerSpawns: [[0, 2], [0, 4], [1, 3], [0, 6], [1, 5], [1, 1]],
+    enemies: [
+      ['marksman', 9, 1], ['raider', 8, 3], ['cultist', 10, 2],
+      ['brute', 9, 5], ['raider', 8, 6], ['marksman', 11, 6],
+      ['cultist', 10, 7], ['warlord', 10, 4, 'Vex, the Ash Warlord'],
+    ],
+    extraEnemy: ['brute', 11, 3],
+  },
+];

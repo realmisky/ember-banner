@@ -1,0 +1,853 @@
+// Ember Banner — boot, screens and the turn flow. This file owns the live UI
+// state and sequences everything a player sees: select a hero, preview the
+// move, confirm the strike from the damage panel, watch the enemy phase
+// resolve, and reach victory or defeat. Rules live in rules.js, enemy plans
+// in ai.js, drawing in render.js/art.js, sound in audio.js.
+import { VIEW, BOARD, createRandom, screenToTile, tileCenter } from './config.js';
+import { ABILITIES, CLASSES } from './data.js';
+import {
+  createBattle, terrainAt, unitAt, livingUnits, beginPhase, checkBattleEnd, pushLog,
+} from './state.js';
+import {
+  moveRange, pathTo, attackTiles, targetsFrom, previewCombat, resolveStrike,
+  blastTiles, manhattan, key,
+} from './rules.js';
+import { planEnemyMove } from './ai.js';
+import { drawGame, unitScreenPos } from './render.js';
+import { createInput } from './input.js';
+import { sfx, setMuted, isMuted } from './audio.js';
+
+const canvas = document.getElementById('game');
+const statusEl = document.getElementById('status');
+const ctx = canvas.getContext('2d');
+
+const params = new URLSearchParams(window.location.search);
+const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
+const rng = createRandom(Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296));
+
+const ui = {
+  screen: 'title',
+  menu: { map: 0, difficulty: 1, squad: 0 },
+  state: null,
+  titleUnits: [],
+  selected: null,
+  hover: null,
+  hoverUnit: null,
+  cursor: { gx: 0, gy: 4 },
+  mouse: { x: 0, y: 0 },
+  mode: 'select', // select | move | action | target | ability-target
+  moveTiles: null,
+  attackTiles: null,
+  targetable: null,
+  pathPreview: null,
+  actionMenu: false,
+  canAttack: false,
+  canAbility: false,
+  preview: null,
+  banner: null,
+  floaters: [],
+  particles: [],
+  projectiles: [],
+  buttons: [],
+  busy: false,
+  movingUnitId: null,
+  attackingUnitId: null,
+  shake: 0,
+  muted: false,
+  time: 0,
+  preMove: null,
+  pendingAbility: null,
+};
+
+function announce(message) { statusEl.textContent = message; }
+function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+function refreshTitlePreview() {
+  ui.state = createBattle(ui.menu.map, ui.menu.difficulty, ui.menu.squad);
+  ui.titleUnits = livingUnits(ui.state, 'player');
+  ui.selected = null;
+  ui.moveTiles = null;
+  ui.attackTiles = null;
+  ui.targetable = null;
+  ui.preview = null;
+  ui.actionMenu = false;
+}
+
+// ---------------------------------------------------------------------------
+// Selection and overlays
+// ---------------------------------------------------------------------------
+function computeOverlays(unit) {
+  ui.moveTiles = moveRange(ui.state, unit);
+  const attack = new Set();
+  for (const node of ui.moveTiles.values()) {
+    for (const t of attackTiles(ui.state, unit, node.x, node.y)) {
+      const k = key(t.x, t.y);
+      if (!ui.moveTiles.has(k)) attack.add(k);
+    }
+  }
+  ui.attackTiles = attack;
+  ui.targetable = new Set(targetsFrom(ui.state, unit).map((u) => u.id));
+}
+
+function selectUnit(unit, { silent = false } = {}) {
+  ui.selected = unit;
+  ui.mode = 'move';
+  ui.actionMenu = false;
+  ui.preview = null;
+  ui.pendingAbility = null;
+  ui.preMove = null;
+  computeOverlays(unit);
+  ui.cursor = { gx: unit.x, gy: unit.y };
+  if (!silent) sfx.select();
+  announce(`${unit.name}, ${CLASSES[unit.cls].title}. Blue tiles are movement, red tiles are attack reach.`);
+}
+
+function clearSelection() {
+  ui.selected = null;
+  ui.mode = 'select';
+  ui.moveTiles = null;
+  ui.attackTiles = null;
+  ui.targetable = null;
+  ui.pathPreview = null;
+  ui.actionMenu = false;
+  ui.preview = null;
+  ui.pendingAbility = null;
+}
+
+function showBanner(title, sub, color, dur = 1.5) {
+  ui.banner = { title, sub, color, t: 0, dur };
+  sfx.banner();
+}
+
+function addFloater(unit, textValue, color, size = 27) {
+  const pos = unitScreenPos(ui.state, unit);
+  ui.floaters.push({ x: pos.x, y: pos.y - 120, text: textValue, color, size, t: 0, life: 1.25 });
+}
+
+function burst(unit, color, count = 16) {
+  const pos = unitScreenPos(ui.state, unit);
+  for (let i = 0; i < count; i++) {
+    const angle = rng() * Math.PI * 2;
+    const speed = 40 + rng() * 130;
+    ui.particles.push({
+      x: pos.x, y: pos.y - 58, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 70,
+      t: 0, life: 0.55 + rng() * 0.4, color, size: 2.5 + rng() * 3.5,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Animation helpers
+// ---------------------------------------------------------------------------
+function tween(durMs, fn) {
+  return new Promise((resolve) => {
+    const start = performance.now();
+    function frame(now) {
+      const t = Math.min(1, (now - start) / durMs);
+      fn(t);
+      if (t < 1) requestAnimationFrame(frame);
+      else resolve();
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
+async function animateMove(unit, path) {
+  if (!path.length) return;
+  ui.movingUnitId = unit.id;
+  for (const step of path) {
+    const from = unitScreenPos(ui.state, unit);
+    const terr = terrainAt(ui.state, step.x, step.y);
+    const c = tileCenter(step.x, step.y, terr ? terr.elev : 0);
+    const to = { x: c.x, y: c.y + 16 };
+    if (step.x !== unit.x) unit.facing = step.x > unit.x ? 1 : -1;
+    sfx.move();
+    await tween(150, (t) => {
+      unit.ox = (to.x - from.x) * t;
+      unit.oy = (to.y - from.y) * t - Math.sin(t * Math.PI) * 7;
+    });
+    unit.x = step.x;
+    unit.y = step.y;
+    unit.ox = 0;
+    unit.oy = 0;
+  }
+  ui.movingUnitId = null;
+}
+
+async function animateStrike(attacker, defender, kind) {
+  ui.attackingUnitId = attacker.id;
+  attacker.facing = defender.x >= attacker.x ? 1 : -1;
+  const a = unitScreenPos(ui.state, attacker);
+  const d = unitScreenPos(ui.state, defender);
+  if (kind === 'melee') {
+    sfx.sword();
+    await tween(130, (t) => { attacker.lunge = Math.sin(t * Math.PI) * 26; });
+    attacker.lunge = 0;
+  } else {
+    if (kind === 'fire') sfx.fire();
+    else if (kind === 'heal') sfx.heal();
+    else sfx.bow();
+    ui.projectiles.push({
+      x1: a.x + 20 * attacker.facing, y1: a.y - 78,
+      x2: d.x, y2: d.y - 62, t: 0, dur: 0.34,
+      kind: kind === 'fire' ? 'fire' : kind === 'heal' ? 'heal' : 'arrow',
+      arc: kind === 'arrow' ? 46 : 26,
+    });
+    await wait(350);
+  }
+  ui.attackingUnitId = null;
+}
+
+function strikeKind(attacker, opts = {}) {
+  if (opts.magic) return 'fire';
+  return attacker.rangeMax > 1 ? 'arrow' : 'melee';
+}
+
+// ---------------------------------------------------------------------------
+// Combat execution (shared by player confirms and the enemy phase)
+// ---------------------------------------------------------------------------
+async function executeStrike(attacker, defender, opts = {}) {
+  const pv = previewCombat(ui.state, attacker, defender, opts);
+  await animateStrike(attacker, defender, strikeKind(attacker, opts));
+  const result = resolveStrike(ui.state, attacker, defender, pv, rng);
+  const stats = ui.state.stats;
+  if (!result.hit) {
+    sfx.miss();
+    addFloater(defender, result.missReason, '#cfd6e4', 21);
+    pushLog(ui.state, `${attacker.name} attacks ${defender.name} — ${result.missReason}`);
+    if (attacker.side === 'player') stats.misses += 1;
+  } else {
+    defender.flash = 1;
+    ui.shake = result.crit ? 0.7 : 0.35;
+    if (result.crit) {
+      sfx.crit();
+      addFloater(defender, `CRITICAL! -${result.dmg}`, '#ffd76a', 32);
+      burst(defender, '#ffd76a', 22);
+      if (attacker.side === 'player') stats.crits += 1;
+    } else {
+      sfx.hit();
+      addFloater(defender, `-${result.dmg}`, defender.side === 'enemy' ? '#ffb35c' : '#ff8a8a', 29);
+      burst(defender, defender.side === 'enemy' ? '#ff8a3c' : '#ff6a6a', 14);
+    }
+    if (attacker.side === 'player') stats.damageDealt += result.dmg;
+    else stats.damageTaken += result.dmg;
+    pushLog(ui.state, `${attacker.name} hits ${defender.name} for ${result.dmg}${result.crit ? ' (CRITICAL)' : ''}.`);
+    if (result.killed) {
+      sfx.death();
+      addFloater(defender, 'DEFEATED!', '#ff6a6a', 26);
+      pushLog(ui.state, `${defender.name} is defeated!`);
+      if (defender.side === 'enemy') stats.kills += 1;
+      else stats.unitsLost += 1;
+    }
+  }
+  await wait(430);
+
+  // Counterattack, if the defender stands and can reach.
+  if (!result.killed && defender.alive && pv.counter && !opts.noCounter) {
+    const counterPv = {
+      dmg: pv.counter.dmg, hit: pv.counter.hit, crit: pv.counter.crit, reasons: [],
+    };
+    await animateStrike(defender, attacker, strikeKind(defender));
+    const counter = resolveStrike(ui.state, defender, attacker, counterPv, rng);
+    if (!counter.hit) {
+      sfx.miss();
+      addFloater(attacker, counter.missReason, '#cfd6e4', 20);
+      pushLog(ui.state, `${defender.name} counters — ${counter.missReason}`);
+    } else {
+      attacker.flash = 1;
+      ui.shake = 0.35;
+      sfx.hit();
+      addFloater(attacker, `-${counter.dmg}`, attacker.side === 'enemy' ? '#ffb35c' : '#ff8a8a', 27);
+      burst(attacker, '#ff6a6a', 12);
+      if (defender.side === 'player') stats.damageDealt += counter.dmg;
+      else stats.damageTaken += counter.dmg;
+      pushLog(ui.state, `${defender.name} counters ${attacker.name} for ${counter.dmg}.`);
+      if (counter.killed) {
+        sfx.death();
+        addFloater(attacker, 'DEFEATED!', '#ff6a6a', 26);
+        pushLog(ui.state, `${attacker.name} is defeated!`);
+        if (attacker.side === 'enemy') stats.kills += 1;
+        else stats.unitsLost += 1;
+      }
+    }
+    await wait(400);
+  }
+}
+
+async function executeFireball(caster, cx, cy) {
+  const tiles = blastTiles(cx, cy);
+  const victims = livingUnits(ui.state, 'enemy')
+    .filter((u) => tiles.some((t) => t.x === u.x && t.y === u.y));
+  const anchor = victims[0] || { x: cx, y: cy, side: 'enemy' };
+  await animateStrike(caster, anchor, 'fire');
+  ui.shake = 0.8;
+  for (const victim of victims) {
+    const pv = previewCombat(ui.state, caster, victim, { magic: true, noCounter: true });
+    const result = resolveStrike(ui.state, caster, victim, pv, rng);
+    burst(victim, '#ff8a3c', 24);
+    if (result.hit) {
+      victim.flash = 1;
+      addFloater(victim, `-${result.dmg}`, '#ffb35c', 29);
+      ui.state.stats.damageDealt += result.dmg;
+      pushLog(ui.state, `Emberfall burns ${victim.name} for ${result.dmg}.`);
+      if (result.killed) {
+        sfx.death();
+        addFloater(victim, 'DEFEATED!', '#ff6a6a', 26);
+        ui.state.stats.kills += 1;
+        pushLog(ui.state, `${victim.name} is defeated!`);
+      }
+    } else {
+      addFloater(victim, result.missReason, '#cfd6e4', 20);
+    }
+  }
+  await wait(520);
+}
+
+async function executeHeal(cleric, ally) {
+  await animateStrike(cleric, ally, 'heal');
+  const amount = Math.min(14, ally.maxHp - ally.hp);
+  ally.hp += amount;
+  burst(ally, '#52e08a', 20);
+  addFloater(ally, `+${amount} HP`, '#52e08a', 28);
+  pushLog(ui.state, `${cleric.name} mends ${ally.name} for ${amount} HP.`);
+  await wait(460);
+}
+
+// ---------------------------------------------------------------------------
+// Turn flow
+// ---------------------------------------------------------------------------
+async function finishUnit(unit) {
+  unit.acted = true;
+  clearSelection();
+  if (checkBattleEnd(ui.state)) { await endBattle(); return; }
+  const next = livingUnits(ui.state, 'player').find((u) => !u.acted);
+  if (next) selectUnit(next, { silent: true });
+  else await runEnemyPhase();
+}
+
+async function endBattle() {
+  const won = ui.state.winner === 'player';
+  ui.busy = true;
+  clearSelection();
+  showBanner(won ? 'VICTORY!' : 'DEFEAT', won ? 'The banner still flies.' : 'The banner falls...', won ? '#ffd76a' : '#ff6a6a', 2.0);
+  if (won) sfx.victory(); else sfx.defeat();
+  announce(won ? 'Victory!' : 'Defeat.');
+  await wait(2100);
+  ui.screen = 'end';
+  ui.busy = false;
+}
+
+async function runEnemyPhase() {
+  if (checkBattleEnd(ui.state)) { await endBattle(); return; }
+  ui.busy = true;
+  clearSelection();
+  beginPhase(ui.state, 'enemy');
+  showBanner('ENEMY PHASE', 'Hold the line!', '#ff8a8a', 1.4);
+  announce('Enemy phase.');
+  await wait(1250);
+
+  for (const foe of livingUnits(ui.state, 'enemy')) {
+    if (!foe.alive || ui.state.phase === 'over') continue;
+    const plan = planEnemyMove(ui.state, foe);
+    if (plan.path.length) await animateMove(foe, plan.path);
+    foe.moved = true;
+    if (plan.target && plan.target.alive) {
+      await executeStrike(foe, plan.target);
+    }
+    foe.acted = true;
+    if (checkBattleEnd(ui.state)) { await endBattle(); return; }
+    await wait(160);
+  }
+
+  ui.state.turn += 1;
+  beginPhase(ui.state, 'player');
+  showBanner('PLAYER PHASE', `Turn ${ui.state.turn} — command your heroes!`, '#7db4ff', 1.3);
+  announce(`Turn ${ui.state.turn}. Your move.`);
+  await wait(700);
+  const first = livingUnits(ui.state, 'player').find((u) => !u.acted);
+  if (first) selectUnit(first, { silent: true });
+  ui.busy = false;
+}
+
+function startBattle() {
+  ui.state = createBattle(ui.menu.map, ui.menu.difficulty, ui.menu.squad);
+  ui.screen = 'battle';
+  ui.busy = false;
+  clearSelection();
+  sfx.confirm();
+  showBanner('PLAYER PHASE', ui.state.map.objective, '#7db4ff', 1.6);
+  announce(`Battle started on ${ui.state.map.name}. ${ui.state.map.objective}`);
+  const first = livingUnits(ui.state, 'player')[0];
+  if (first) selectUnit(first, { silent: true });
+}
+
+// ---------------------------------------------------------------------------
+// Player actions
+// ---------------------------------------------------------------------------
+function abilityUsable(unit) {
+  if (unit.cooldown > 0) return false;
+  const foes = livingUnits(ui.state, 'enemy');
+  switch (unit.ability) {
+    case 'guard': return true;
+    case 'pierce':
+    case 'flank': return targetsFrom(ui.state, unit).length > 0;
+    case 'cleave': return foes.some((f) => manhattan(unit.x, unit.y, f.x, f.y) === 1);
+    case 'fireball': return foes.some((f) => manhattan(unit.x, unit.y, f.x, f.y) <= 3);
+    case 'heal': return livingUnits(ui.state, 'player')
+      .some((a) => a.hp < a.maxHp && manhattan(unit.x, unit.y, a.x, a.y) <= 3);
+    default: return false;
+  }
+}
+
+function openActionMenu(unit) {
+  ui.mode = 'action';
+  ui.actionMenu = true;
+  ui.moveTiles = null;
+  ui.attackTiles = null;
+  ui.pathPreview = null;
+  ui.canAttack = targetsFrom(ui.state, unit).length > 0;
+  ui.canAbility = abilityUsable(unit);
+  ui.targetable = new Set(targetsFrom(ui.state, unit).map((u) => u.id));
+}
+
+async function moveSelectedTo(node) {
+  const unit = ui.selected;
+  ui.busy = true;
+  ui.preMove = { x: unit.x, y: unit.y };
+  const path = pathTo(node);
+  ui.moveTiles = null;
+  ui.attackTiles = null;
+  ui.pathPreview = null;
+  await animateMove(unit, path);
+  unit.moved = true;
+  ui.busy = false;
+  openActionMenu(unit);
+}
+
+function openPreview(attacker, defender, opts = {}, abilityName = null) {
+  ui.preview = {
+    attacker, defender,
+    pv: previewCombat(ui.state, attacker, defender, opts),
+    opts, abilityName,
+  };
+  ui.actionMenu = false;
+  sfx.select();
+}
+
+function beginTargeting(kind) {
+  const unit = ui.selected;
+  ui.actionMenu = false;
+  ui.mode = 'target';
+  ui.pendingAbility = kind; // 'attack' | 'pierce' | 'flank' | 'fireball' | 'heal'
+  if (kind === 'heal') {
+    ui.targetable = new Set(livingUnits(ui.state, 'player')
+      .filter((a) => a.hp < a.maxHp && manhattan(unit.x, unit.y, a.x, a.y) <= 3)
+      .map((u) => u.id));
+    ui.attackTiles = new Set(attackTiles(ui.state, { ...unit, rangeMin: 0, rangeMax: 3 }).map((t) => key(t.x, t.y)));
+  } else if (kind === 'fireball') {
+    ui.targetable = new Set(livingUnits(ui.state, 'enemy')
+      .filter((f) => manhattan(unit.x, unit.y, f.x, f.y) <= 3)
+      .map((u) => u.id));
+    ui.attackTiles = new Set(attackTiles(ui.state, { ...unit, rangeMin: 1, rangeMax: 2 }).map((t) => key(t.x, t.y)));
+  } else {
+    ui.targetable = new Set(targetsFrom(ui.state, unit).map((u) => u.id));
+    ui.attackTiles = new Set(attackTiles(ui.state, unit).map((t) => key(t.x, t.y)));
+  }
+  ui.moveTiles = null;
+  announce(kind === 'heal' ? 'Choose an ally to mend.' : 'Choose a target. The preview shows damage, hit, crit and counter.');
+}
+
+async function confirmPreview() {
+  const pv = ui.preview;
+  if (!pv || ui.busy) return;
+  const unit = pv.attacker;
+  ui.preview = null;
+  ui.busy = true;
+  sfx.confirm();
+  if (pv.heal) {
+    await executeHeal(unit, pv.defender);
+    unit.cooldown = ABILITIES.heal.cooldown;
+  } else if (pv.fireballTile) {
+    await executeFireball(unit, pv.fireballTile.x, pv.fireballTile.y);
+    unit.cooldown = ABILITIES.fireball.cooldown;
+  } else {
+    await executeStrike(unit, pv.defender, pv.opts || {});
+    if (pv.abilityKey) unit.cooldown = ABILITIES[pv.abilityKey].cooldown;
+  }
+  ui.busy = false;
+  await finishUnit(unit);
+}
+
+async function useInstantAbility(unit) {
+  ui.busy = true;
+  ui.actionMenu = false;
+  if (unit.ability === 'guard') {
+    unit.guarding = true;
+    unit.cooldown = ABILITIES.guard.cooldown;
+    sfx.confirm();
+    burst(unit, '#7db4ff', 18);
+    addFloater(unit, 'SHIELDWALL!', '#7db4ff', 25);
+    pushLog(ui.state, `${unit.name} raises the Shieldwall. Adjacent allies are guarded.`);
+    await wait(650);
+  } else if (unit.ability === 'cleave') {
+    const victims = livingUnits(ui.state, 'enemy')
+      .filter((f) => manhattan(unit.x, unit.y, f.x, f.y) === 1);
+    unit.cooldown = ABILITIES.cleave.cooldown;
+    addFloater(unit, 'WHIRLWIND!', '#ffb35c', 27);
+    for (const victim of victims) {
+      await executeStrike(unit, victim, { noCounter: true, bonusDmg: -2 });
+      if (checkBattleEnd(ui.state)) break;
+    }
+  }
+  ui.busy = false;
+  await finishUnit(unit);
+}
+
+async function handleTileClick(gx, gy) {
+  if (ui.screen !== 'battle' || ui.busy || ui.state.phase !== 'player') return;
+  if (ui.preview) return;
+  const clicked = unitAt(ui.state, gx, gy);
+
+  if (ui.mode === 'target') {
+    const unit = ui.selected;
+    const kind = ui.pendingAbility;
+    if (kind === 'fireball') {
+      const inRange = manhattan(unit.x, unit.y, gx, gy) >= 1 && manhattan(unit.x, unit.y, gx, gy) <= 2;
+      const victims = livingUnits(ui.state, 'enemy')
+        .filter((f) => blastTiles(gx, gy).some((t) => t.x === f.x && t.y === f.y));
+      if (inRange && victims.length) {
+        const defender = victims[0];
+        ui.preview = {
+          attacker: unit, defender,
+          pv: previewCombat(ui.state, unit, defender, { magic: true, noCounter: true }),
+          opts: { magic: true, noCounter: true },
+          abilityName: `EMBERFALL — ${victims.length} FOE${victims.length > 1 ? 'S' : ''} IN THE BLAST`,
+          fireballTile: { x: gx, y: gy },
+          abilityKey: 'fireball',
+        };
+        ui.targetable = null;
+        ui.attackTiles = null;
+        sfx.select();
+      }
+      return;
+    }
+    if (!clicked || !ui.targetable || !ui.targetable.has(clicked.id)) return;
+    if (kind === 'heal') {
+      ui.preview = {
+        attacker: unit, defender: clicked, heal: true,
+        healAmount: Math.min(14, clicked.maxHp - clicked.hp),
+      };
+      ui.targetable = null;
+      ui.attackTiles = null;
+      sfx.select();
+    } else if (kind === 'pierce') {
+      openPreview(unit, clicked, { pierce: true, bonusDmg: 3 }, 'PIERCING SHOT');
+      ui.preview.abilityKey = 'pierce';
+      ui.targetable = null; ui.attackTiles = null;
+    } else if (kind === 'flank') {
+      const allyBeside = livingUnits(ui.state, 'player')
+        .some((a) => a.id !== unit.id && manhattan(a.x, a.y, clicked.x, clicked.y) === 1);
+      openPreview(unit, clicked,
+        { bonusDmg: 4, guaranteedCrit: allyBeside },
+        allyBeside ? 'FLANK STRIKE — GUARANTEED CRIT!' : 'FLANK STRIKE');
+      ui.preview.abilityKey = 'flank';
+      ui.targetable = null; ui.attackTiles = null;
+    } else {
+      openPreview(unit, clicked);
+      ui.targetable = null; ui.attackTiles = null;
+    }
+    return;
+  }
+
+  if (ui.mode === 'action') return; // the menu (or Esc to undo the move) decides
+
+  // mode 'move' / 'select'
+  if (clicked && clicked.side === 'player' && !clicked.acted) {
+    if (ui.selected === clicked) openActionMenu(clicked);
+    else selectUnit(clicked);
+    return;
+  }
+  if (ui.selected && clicked && clicked.side === 'enemy' &&
+      ui.targetable && ui.targetable.has(clicked.id)) {
+    openPreview(ui.selected, clicked);
+    ui.moveTiles = null; ui.attackTiles = null; ui.targetable = null;
+    return;
+  }
+  if (ui.selected && ui.moveTiles) {
+    const node = ui.moveTiles.get(key(gx, gy));
+    if (node && (gx !== ui.selected.x || gy !== ui.selected.y)) {
+      await moveSelectedTo(node);
+      return;
+    }
+    if (node) { openActionMenu(ui.selected); return; }
+  }
+}
+
+function undoMove() {
+  const unit = ui.selected;
+  if (!unit || !ui.preMove || ui.busy) return;
+  unit.x = ui.preMove.x;
+  unit.y = ui.preMove.y;
+  unit.moved = false;
+  ui.preMove = null;
+  ui.actionMenu = false;
+  selectUnit(unit, { silent: true });
+  sfx.cancel();
+}
+
+async function handleButton(id) {
+  if (id.startsWith('map-')) { ui.menu.map = Number(id.slice(4)); refreshTitlePreview(); sfx.select(); return; }
+  if (id.startsWith('difficulty-')) { ui.menu.difficulty = Number(id.slice(11)); refreshTitlePreview(); sfx.select(); return; }
+  if (id.startsWith('squad-')) { ui.menu.squad = Number(id.slice(6)); refreshTitlePreview(); sfx.select(); return; }
+  switch (id) {
+    case 'start-battle': startBattle(); break;
+    case 'play-again': startBattle(); break;
+    case 'back-title':
+    case 'quit-title':
+      ui.screen = 'title';
+      ui.busy = false;
+      refreshTitlePreview();
+      break;
+    case 'mute':
+      ui.muted = !isMuted();
+      setMuted(ui.muted);
+      break;
+    case 'end-turn':
+      if (ui.state.phase === 'player' && !ui.busy) { ui.busy = true; await runEnemyPhase(); }
+      break;
+    case 'act-attack': beginTargeting('attack'); break;
+    case 'act-ability': {
+      const unit = ui.selected;
+      if (!unit) break;
+      if (unit.ability === 'guard' || unit.ability === 'cleave') await useInstantAbility(unit);
+      else beginTargeting(unit.ability);
+      break;
+    }
+    case 'act-wait': {
+      const unit = ui.selected;
+      ui.actionMenu = false;
+      sfx.confirm();
+      if (unit) await finishUnit(unit);
+      break;
+    }
+    case 'preview-confirm': await confirmPreview(); break;
+    case 'preview-cancel':
+      ui.preview = null;
+      sfx.cancel();
+      if (ui.selected) openActionMenu(ui.selected);
+      break;
+    default: break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Input wiring
+// ---------------------------------------------------------------------------
+function updateHover(x, y) {
+  ui.mouse = { x, y };
+  if (ui.screen !== 'battle') { ui.hover = null; ui.hoverUnit = null; return; }
+  const { gx, gy } = screenToTile(x, y);
+  if (gx >= 0 && gy >= 0 && gx < BOARD.cols && gy < BOARD.rows) {
+    ui.hover = { gx, gy };
+    ui.hoverUnit = unitAt(ui.state, gx, gy);
+    if (ui.mode === 'move' && ui.moveTiles && ui.selected) {
+      const node = ui.moveTiles.get(key(gx, gy));
+      ui.pathPreview = node ? pathTo(node) : null;
+    } else ui.pathPreview = null;
+  } else {
+    ui.hover = null;
+    ui.hoverUnit = null;
+    ui.pathPreview = null;
+  }
+}
+
+createInput(canvas, {
+  onMove: updateHover,
+  onClick(x, y, buttonIndex) {
+    updateHover(x, y);
+    if (buttonIndex === 2) { // right-click: back out one step
+      if (ui.preview) handleButton('preview-cancel');
+      else if (ui.mode === 'target' && ui.selected) openActionMenu(ui.selected);
+      else if (ui.mode === 'action') undoMove();
+      return;
+    }
+    const hit = [...ui.buttons].reverse()
+      .find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (hit) { handleButton(hit.id); return; }
+    if (ui.screen === 'battle') {
+      const { gx, gy } = screenToTile(x, y);
+      if (gx >= 0 && gy >= 0 && gx < BOARD.cols && gy < BOARD.rows) {
+        ui.cursor = { gx, gy };
+        handleTileClick(gx, gy);
+      }
+    }
+  },
+  onKey(k) {
+    if (k === 'm' || k === 'M') { handleButton('mute'); return; }
+    if (ui.screen === 'title') {
+      if (k === 'Enter' || k === ' ') startBattle();
+      return;
+    }
+    if (ui.screen === 'end') {
+      if (k === 'Enter' || k === ' ') startBattle();
+      return;
+    }
+    if (ui.busy) return;
+    const cur = ui.cursor;
+    if (k === 'ArrowLeft' || k === 'a') cur.gx = Math.max(0, cur.gx - 1);
+    else if (k === 'ArrowRight' || k === 'd') cur.gx = Math.min(BOARD.cols - 1, cur.gx + 1);
+    else if (k === 'ArrowUp' || k === 'w') cur.gy = Math.max(0, cur.gy - 1);
+    else if (k === 'ArrowDown' || k === 's') cur.gy = Math.min(BOARD.rows - 1, cur.gy + 1);
+    else if (k === 'Enter' || k === ' ') {
+      if (ui.preview) confirmPreview();
+      else handleTileClick(cur.gx, cur.gy);
+    } else if (k === 'Escape') {
+      if (ui.preview) handleButton('preview-cancel');
+      else if (ui.mode === 'target' && ui.selected) openActionMenu(ui.selected);
+      else if (ui.mode === 'action') undoMove();
+    } else if (k === 'Tab') {
+      const ready = livingUnits(ui.state, 'player').filter((u) => !u.acted);
+      if (ready.length) {
+        const idx = ready.indexOf(ui.selected);
+        selectUnit(ready[(idx + 1) % ready.length]);
+      }
+    } else if (k === 'e' || k === 'E') {
+      handleButton('end-turn');
+    }
+    ui.hover = { gx: cur.gx, gy: cur.gy };
+    ui.hoverUnit = unitAt(ui.state, cur.gx, cur.gy);
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Screenshot staging (?shot=hero|title|preview|victory) — real battle states,
+// posed mid-fight so the frame shows what a real turn looks like.
+// ---------------------------------------------------------------------------
+function place(unit, x, y, hp) {
+  unit.x = x; unit.y = y;
+  if (hp !== undefined) unit.hp = hp;
+  unit.facing = unit.side === 'player' ? 1 : -1;
+}
+
+function stageShot(name) {
+  refreshTitlePreview();
+  if (name === 'title') { ui.screen = 'title'; return; }
+  ui.state = createBattle(0, 1, 0);
+  ui.screen = 'battle';
+  const heroes = livingUnits(ui.state, 'player');
+  const foes = livingUnits(ui.state, 'enemy');
+  const [kael, mira, sylas, liora, bram, nyx] = heroes;
+  ui.state.turn = 3;
+  ui.state.log = [
+    'Turn 3 at Ember Ford. The bridge is ours — for now.',
+    'Mira looses an arrow — Brigand Marksman takes 7.',
+    'Ser Kael holds the bridge. Shieldwall raised!',
+    'Sylas readies Emberfall...',
+  ];
+
+  if (name === 'victory') {
+    place(kael, 7, 3, 26); place(mira, 5, 2, 24); place(sylas, 5, 5, 18);
+    place(liora, 6, 4, 26); place(bram, 8, 5, 30); place(nyx, 8, 2, 21);
+    for (const foe of foes) { foe.alive = false; foe.hp = 0; foe.fade = 0; }
+    Object.assign(ui.state.stats, { kills: 8, damageDealt: 164, crits: 4, unitsLost: 0 });
+    ui.state.phase = 'over';
+    ui.state.winner = 'player';
+    ui.screen = 'end';
+    clearSelection();
+    return;
+  }
+
+  // Mid-battle at the ford: heroes across the bridge, enemy force in frame.
+  place(kael, 6, 3, 29);            // on the bridge
+  place(mira, 4, 3, 24);
+  place(sylas, 3, 2, 22);
+  place(liora, 2, 5, 26);
+  place(bram, 3, 4, 33);
+  place(nyx, 5, 4, 25);
+  const byCls = (cls, n = 0) => foes.filter((f) => f.cls === cls)[n];
+  place(byCls('raider', 0), 7, 3, 19);
+  place(byCls('marksman', 0), 9, 2, 22);
+  place(byCls('raider', 1), 7, 5, 28);
+  place(byCls('cultist'), 10, 6, 21);
+  place(byCls('brute'), 8, 4, 38);
+  place(byCls('marksman', 1), 11, 2, 15);
+  place(byCls('raider', 2), 9, 7, 28);
+  place(byCls('warlord'), 10, 5, 44);
+  kael.guarding = true;
+
+  if (name === 'preview') {
+    selectUnit(kael, { silent: true });
+    openPreview(kael, byCls('raider', 0));
+    ui.moveTiles = null; ui.attackTiles = null; ui.targetable = null;
+    ui.hover = { gx: 7, gy: 3 };
+    ui.hoverUnit = byCls('raider', 0);
+  } else { // hero
+    selectUnit(mira, { silent: true });
+    ui.hover = { gx: 4, gy: 3 };
+    ui.hoverUnit = mira;
+    const node = ui.moveTiles.get(key(6, 3)) || ui.moveTiles.get(key(5, 3));
+    ui.pathPreview = node ? pathTo(node) : null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.floor(window.innerWidth * dpr);
+  canvas.height = Math.floor(window.innerHeight * dpr);
+}
+window.addEventListener('resize', resize);
+resize();
+
+let last = performance.now();
+let shotFrames = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  ui.time += dt;
+  if (ui.banner) {
+    ui.banner.t += dt;
+    if (ui.banner.t >= ui.banner.dur) ui.banner = null;
+  }
+  ui.floaters = ui.floaters.filter((f) => (f.t += dt) < f.life);
+  ui.particles = ui.particles.filter((p) => (p.t += dt) < p.life);
+  ui.projectiles = ui.projectiles.filter((p) => (p.t += dt) < p.dur);
+  ui.shake = Math.max(0, ui.shake - dt * 2.2);
+  if (ui.state) {
+    for (const unit of ui.state.units) {
+      unit.flash = Math.max(0, unit.flash - dt * 2.4);
+      if (!unit.alive && unit.fade > 0) unit.fade = Math.max(0, unit.fade - dt * 0.9);
+    }
+  }
+  const scale = Math.min(canvas.width / VIEW.width, canvas.height / VIEW.height);
+  ctx.setTransform(scale, 0, 0, scale,
+    (canvas.width - VIEW.width * scale) / 2, (canvas.height - VIEW.height * scale) / 2);
+  ctx.fillStyle = '#171221';
+  ctx.fillRect(-canvas.width / 2, -canvas.height / 2, canvas.width * 2, canvas.height * 2);
+  drawGame(ctx, ui);
+  if (params.get('shot')) {
+    shotFrames += 1;
+    if (shotFrames >= 4) window.__shotReady = true;
+  }
+}
+
+refreshTitlePreview();
+const shot = params.get('shot');
+if (shot) stageShot(shot);
+announce('Ember Banner. Choose your battle and press Start Battle.');
+requestAnimationFrame(frame);
+
+// Debug / verification hooks (also handy for curious players in the console).
+window.__game = {
+  ui,
+  startBattle,
+  selectUnit,
+  handleTileClick,
+  handleButton,
+  endTurn: () => handleButton('end-turn'),
+  confirmPreview,
+  getState: () => ui.state,
+};
