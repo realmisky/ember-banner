@@ -44,48 +44,50 @@ export const ABILITIES = {
 };
 
 // cls: hp / atk / def / mov / range[min,max] / spd (dodge + turn order) / crit%
+// wtype: weapon-triangle type (rules.js advantage()): spear>sword>axe>spear,
+// bow>magic at range, magic>bow point-blank; mace/dagger/club are neutral.
 export const CLASSES = {
-  knight:    { title: 'Knight',    hp: 34, atk: 11, def: 7, mov: 4, range: [1, 1], spd: 5,  crit: 5,
+  knight:    { title: 'Knight', wtype: 'sword',    hp: 34, atk: 11, def: 7, mov: 4, range: [1, 1], spd: 5,  crit: 5,
                ability: 'guard', weapon: 'Oathblade & Tower Shield',
                colors: { main: '#3f6fd8', dark: '#24457f', accent: '#e8b34b', skin: '#f0c297', hair: '#5a3a22' } },
-  archer:    { title: 'Archer',    hp: 24, atk: 10, def: 3, mov: 5, range: [2, 3], spd: 9,  crit: 15,
+  archer:    { title: 'Archer', wtype: 'bow',    hp: 24, atk: 10, def: 3, mov: 5, range: [2, 3], spd: 9,  crit: 15,
                ability: 'pierce', weapon: 'Yew Longbow',
                colors: { main: '#3e8e4f', dark: '#245c31', accent: '#d9a441', skin: '#e8b088', hair: '#2e4a26' } },
-  mage:      { title: 'Ember Mage', hp: 22, atk: 13, def: 2, mov: 4, range: [1, 2], spd: 6, crit: 10,
+  mage:      { title: 'Ember Mage', wtype: 'magic', hp: 22, atk: 13, def: 2, mov: 4, range: [1, 2], spd: 6, crit: 10,
                ability: 'fireball', weapon: 'Cinder Staff',
                colors: { main: '#7a3fd1', dark: '#4a2385', accent: '#ff7a3c', skin: '#f2c9a4', hair: '#3a2a5e' } },
-  cleric:    { title: 'Cleric',    hp: 26, atk: 8,  def: 4, mov: 4, range: [1, 2], spd: 7,  crit: 5,
+  cleric:    { title: 'Cleric', wtype: 'mace',    hp: 26, atk: 8,  def: 4, mov: 4, range: [1, 2], spd: 7,  crit: 5,
                ability: 'heal', weapon: 'Dawn Mace',
                colors: { main: '#f2e7c9', dark: '#b89b5e', accent: '#e8b34b', skin: '#f6cf9f', hair: '#e8c85a' } },
-  berserker: { title: 'Berserker', hp: 38, atk: 13, def: 3, mov: 5, range: [1, 1], spd: 6,  crit: 15,
+  berserker: { title: 'Berserker', wtype: 'axe', hp: 38, atk: 13, def: 3, mov: 5, range: [1, 1], spd: 6,  crit: 15,
                ability: 'cleave', weapon: 'Headsman Axe',
                colors: { main: '#b84a2e', dark: '#7a2d1a', accent: '#3a2a20', skin: '#d99a68', hair: '#c93b2e' } },
-  rogue:     { title: 'Rogue',     hp: 25, atk: 10, def: 3, mov: 6, range: [1, 1], spd: 12, crit: 25,
+  rogue:     { title: 'Rogue', wtype: 'dagger',     hp: 25, atk: 10, def: 3, mov: 6, range: [1, 1], spd: 12, crit: 25,
                ability: 'flank', weapon: 'Twin Fangs',
                colors: { main: '#33414f', dark: '#1c242e', accent: '#52e0c8', skin: '#e8b088', hair: '#22262e' } },
-  warden:    { title: 'Banner Warden', hp: 30, atk: 10, def: 5, mov: 5, range: [1, 2], spd: 8, crit: 10,
+  warden:    { title: 'Banner Warden', wtype: 'spear', hp: 30, atk: 10, def: 5, mov: 5, range: [1, 2], spd: 8, crit: 10,
                ability: 'rally', weapon: 'Ember Spear & War Banner',
                colors: { main: '#1f7a72', dark: '#124f4a', accent: '#e8b34b', skin: '#e8b088', hair: '#2e2118' } },
   // Enemy classes: same silhouettes family, ash-and-rust palette.
-  raider:    { title: 'Ash Raider', hp: 28, atk: 10, def: 3, mov: 5, range: [1, 1], spd: 6, crit: 10,
+  raider:    { title: 'Ash Raider', wtype: 'axe', hp: 28, atk: 10, def: 3, mov: 5, range: [1, 1], spd: 6, crit: 10,
                ability: 'none', weapon: 'Rusty Axe',
                colors: { main: '#8a5a34', dark: '#5a3a20', accent: '#c93b2e', skin: '#c98a5a', hair: '#3a2a1c' } },
-  marksman:  { title: 'Brigand Marksman', hp: 22, atk: 10, def: 2, mov: 4, range: [2, 3], spd: 8, crit: 10,
+  marksman:  { title: 'Brigand Marksman', wtype: 'bow', hp: 22, atk: 10, def: 2, mov: 4, range: [2, 3], spd: 8, crit: 10,
                ability: 'none', weapon: 'Heavy Crossbow',
                colors: { main: '#6e5636', dark: '#46371f', accent: '#a83232', skin: '#d99a68', hair: '#2e2118' } },
-  cultist:   { title: 'Hex Cultist', hp: 21, atk: 12, def: 2, mov: 4, range: [1, 2], spd: 6, crit: 10,
+  cultist:   { title: 'Hex Cultist', wtype: 'magic', hp: 21, atk: 12, def: 2, mov: 4, range: [1, 2], spd: 6, crit: 10,
                ability: 'none', weapon: 'Hex Rod',
                colors: { main: '#3d2b4f', dark: '#241836', accent: '#7ee08a', skin: '#d8b48f', hair: '#1c1428' } },
-  brute:     { title: 'Ogre Brute', hp: 46, atk: 14, def: 4, mov: 3, range: [1, 1], spd: 3, crit: 5,
+  brute:     { title: 'Ogre Brute', wtype: 'club', hp: 46, atk: 14, def: 4, mov: 3, range: [1, 1], spd: 3, crit: 5,
                ability: 'none', weapon: 'Tree-Trunk Club', scale: 1.35,
                colors: { main: '#6e7a4a', dark: '#48522e', accent: '#8a5a34', skin: '#9aa86a', hair: '#3a4028' } },
-  warlord:   { title: 'Ash Warlord', hp: 44, atk: 14, def: 7, mov: 4, range: [1, 1], spd: 7, crit: 15,
+  warlord:   { title: 'Ash Warlord', wtype: 'sword', hp: 44, atk: 14, def: 7, mov: 4, range: [1, 1], spd: 7, crit: 15,
                ability: 'none', weapon: 'Ashen Greatsword', scale: 1.12,
                colors: { main: '#2e2a38', dark: '#17141f', accent: '#ff4d4d', skin: '#c98a5a', hair: '#17141f' } },
 };
 
 export const CLASSES_EXTRA = {
-  pyreknight: { title: 'Pyre Knight', hp: 36, atk: 13, def: 6, mov: 4, range: [1, 1], spd: 6, crit: 15,
+  pyreknight: { title: 'Pyre Knight', wtype: 'sword', hp: 36, atk: 13, def: 6, mov: 4, range: [1, 1], spd: 6, crit: 15,
                ability: 'none', weapon: 'Flaming Greatsword', scale: 1.08,
                colors: { main: '#241c22', dark: '#120d12', accent: '#ff7a3c', skin: '#c98a5a', hair: '#ff7a3c' } },
 };
@@ -120,6 +122,7 @@ export const MAPS = [
     name: 'Ember Ford',
     blurb: 'A river, one bridge, and Ghor the Ashen waiting beyond it.',
     objective: 'Rout the enemy force — defeat Ghor the Ashen!',
+    bannerPoints: [[4, 4], [7, 4]], // mirror-symmetric contested centre (v6)
     rows: [
       '..FF.WW.FF..',
       '.F..HWWH..F.',
@@ -143,6 +146,7 @@ export const MAPS = [
     name: 'Thornwood Pass',
     blurb: 'Pine forest and broken walls. Cover is everywhere — use it or die in it.',
     objective: 'Rout the enemy force in the pines!',
+    bannerPoints: [[4, 3], [7, 3]], // mirror-symmetric contested centre (v6)
     rows: [
       '.FF..FF..FF.',
       'F..R.FF.R..F',
@@ -166,6 +170,7 @@ export const MAPS = [
     name: 'Ashen Keep Yard',
     blurb: 'A ruined courtyard, a moat, and a warlord who does not retreat.',
     objective: 'Storm the yard — defeat the Ash Warlord!',
+    bannerPoints: [[4, 2], [7, 2]], // mirror-symmetric contested centre (v6)
     rows: [
       '..R..WW..R..',
       '.F...WW...F.',
@@ -189,6 +194,7 @@ export const MAPS = [
     name: 'Cinder Causeway',
     blurb: 'Three bridges over cinder water. The Pyre Knight holds the middle one.',
     objective: 'Cross the causeway — defeat the Pyre Knight!',
+    bannerPoints: [[4, 4], [7, 4]], // mirror-symmetric contested centre (v6)
     rows: [
       '..F..BB..F..',
       '.H...WW...H.',

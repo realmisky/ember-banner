@@ -1,4 +1,4 @@
-# Ember Banner — every fallen fighter rises as an Ember Wraith
+# Ember Banner — every enemy attack is telegraphed exactly — push foes, win the weapon triangle, capture banner points, and every fallen fighter rises as an Ember Wraith
 
 **Kill them twice.** Every unit that falls — hero or foe — rises once on the
 spot where it died: an Ember Wraith at 40% HP with +2 ATK and +1 movement,

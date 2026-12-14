@@ -13,7 +13,7 @@ import {
   moveRange, pathTo, attackTiles, targetsFrom, previewCombat, resolveStrike,
   blastTiles, manhattan, key,
 } from './rules.js';
-import { planEnemyMove, enemyIntent } from './ai.js';
+import { planEnemyMove, enemyIntent, computeIntents } from './ai.js';
 import { computeThreat, threatAt } from './threat.js';
 import { drawGame, unitScreenPos } from './render.js';
 import { createInput } from './input.js';
@@ -335,6 +335,7 @@ async function executeStrike(attacker, defender, opts = {}) {
     if (attacker.side === 'player') stats.damageDealt += result.dmg;
     else stats.damageTaken += result.dmg;
     pushLog(ui.state, `${attacker.name} hits ${defender.name} for ${result.dmg}${result.crit ? ' (CRITICAL)' : ''}.`);
+    if (result.push && result.push.pushed) { addFloater(defender, result.push.kind === 'drown' ? 'DROWNED -10' : result.push.kind === 'collision' ? 'COLLISION -4' : 'PUSHED!', '#7db4ff', 22); pushLog(ui.state, `${defender.name} is ${result.push.kind === 'push' ? 'shoved back' : result.push.kind} — telegraph rewritten.`); }
     // The rogue's flank work leaves a called target behind: every
     // later hit on a marked foe lands 2 harder for two phases.
     if (opts.markOnHit && !result.killed && defender.alive) {
@@ -532,7 +533,7 @@ async function runEnemyPhase() {
 
   ui.state.turn += 1;
   const heroEvents = beginPhase(ui.state, 'player');
-  refreshThreat();
+  computeIntents(ui.state); refreshThreat();
   showBanner('PLAYER PHASE', `Turn ${ui.state.turn} — command your heroes!`, '#7db4ff', 1.3);
   announce(`Turn ${ui.state.turn}. Your move.`);
   await wait(700);
@@ -552,7 +553,7 @@ function startBattle() {
   sfx.confirm();
   showBanner('PLAYER PHASE', ui.state.map.objective, '#7db4ff', 1.6);
   announce(`Battle started on ${ui.state.map.name}. ${ui.state.map.objective}`);
-  refreshThreat();
+  computeIntents(ui.state); refreshThreat();
   const first = livingUnits(ui.state, 'player')[0];
   if (first) selectUnit(first, { silent: true });
 }

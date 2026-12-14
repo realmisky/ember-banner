@@ -51,3 +51,7 @@
 - HOOK: every fallen fighter rises once as an Ember Wraith (40% HP, +2 ATK, +1 MOV) for 3 of its own turns, then ash. Both armies; AI plays around the clock.
 - Campaign chain: 4 battles, win to unlock the next (persisted). New map Cinder Causeway (3 bridges, Blender plate, mirror-symmetric, cinder-wind weather).
 - New units: Odessa the Banner Warden (Banner Rally ability) + Pyre Knight enemy; new Wraithguard squad. 13 unit types, 7 abilities, 4 squads.
+
+## v6 clean tactics rebuild
+- Exact telegraphs (Into the Breach), push/collision/drown, weapon triangle + Break (Fire Emblem), banner-point capture + Ember meter (Advance Wars), facing/height (FFT), wraiths kept.
+- Clean HUD per game-ui-ux skill: one top bar, HP+weapon chips only, name on focus, one toast.

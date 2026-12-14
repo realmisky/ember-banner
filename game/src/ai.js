@@ -24,8 +24,8 @@
 // export, enemyIntent, lets the HUD telegraph what a foe is likely to do
 // when the player hovers it: honest information, computed by the same
 // planner that will actually move it.
-import { moveRange, pathTo, previewCombat, manhattan } from './rules.js';
-import { terrainAt, livingUnits } from './state.js';
+import { moveRange, pathTo, previewCombat, manhattan, pushDestination } from './rules.js';
+import { terrainAt, terrainCharAt, unitAt, livingUnits } from './state.js';
 
 // How much a hero is worth hunting, before any damage numbers. Squishy
 // support classes swing fights from safety, so they carry a bounty; a
@@ -64,6 +64,9 @@ function groundValue(state, x, y) {
   if (!terr) return -6;
   let value = terr.cover / 9 + terr.def * 1.6 + terr.elev * 2.2;
   if (terr.name === 'Old Road' || terr.name === 'Stone Bridge') value -= 1.5;
+  // v6: contest banner points — standing on one captures it.
+  const pt = (state.bannerPoints || []).find((b) => b.x === x && b.y === y);
+  if (pt && pt.owner !== 'enemy') value += 9;
   return value;
 }
 
@@ -121,6 +124,15 @@ function scoreStrike(state, foe, hero, fromX, fromY, heroes) {
     if (pv.counter.lethal && !pv.lethal) score -= 34;
   }
 
+  // v6 push value: shoving a hero into the river / a body / a wall is
+  // worth real points, ItB-style.
+  if (pv.push && !pv.lethal) {
+    const dest = pushDestination(state, foe, hero);
+    if (terrainCharAt(state, dest.x, dest.y) === 'W') score += 16;
+    else if (!terrainAt(state, dest.x, dest.y) || !terrainAt(state, dest.x, dest.y).passable
+             || unitAt(state, dest.x, dest.y)) score += 7;
+    else score += 2.5;
+  }
   // Where the foe ends up matters as much as what it hits.
   score += groundValue(state, fromX, fromY);
   if (!isEnraged(foe)) {
@@ -166,7 +178,7 @@ function planRetreat(state, foe, heroes) {
   return { path: pathTo(best.node), target: null };
 }
 
-export function planEnemyMove(state, foe) {
+function planFresh(state, foe) {
   const heroes = livingUnits(state, 'player');
   if (!heroes.length) return { path: [], target: null };
   const range = moveRange(state, foe);
@@ -222,11 +234,114 @@ export function planEnemyMove(state, foe) {
   return { path: pathTo(bestAdvance.node), target: null };
 }
 
+// ---------------------------------------------------------------------------
+// v6 exact telegraphs (Into the Breach): at player-turn start every foe's
+// plan is committed to state.intents as {unitId, tx, ty, dmg, kind, ...}
+// where (tx,ty) is the exact tile it will strike (or move to). The enemy
+// phase executes the committed intent if it is still valid — target tile
+// still occupied by a hero and reachable — and only replans when the
+// player has genuinely broken it (pushed the foe out of reach, vacated
+// the tile, killed the target). Pushing a foe shifts its tx,ty with its
+// body (rules.resolvePush), so displacement rewrites the future visibly.
+// ---------------------------------------------------------------------------
+export function computeIntents(state) {
+  const foes = livingUnits(state, 'enemy');
+  // Plan as the enemy phase will see it: actions refreshed.
+  const saved = foes.map((f) => [f, f.acted, f.moved]);
+  for (const f of foes) { f.acted = false; f.moved = false; }
+  const intents = [];
+  for (const foe of foes) {
+    const plan = planFresh(state, foe);
+    const dest = plan.path.length ? plan.path[plan.path.length - 1] : { x: foe.x, y: foe.y };
+    let intent;
+    if (plan.target) {
+      const keepX = foe.x; const keepY = foe.y;
+      foe.x = dest.x; foe.y = dest.y;
+      const pv = previewCombat(state, foe, plan.target);
+      foe.x = keepX; foe.y = keepY;
+      intent = { unitId: foe.id, tx: plan.target.x, ty: plan.target.y,
+        dmg: pv.dmg, hit: pv.hit, kind: 'attack', targetId: plan.target.id,
+        fromX: dest.x, fromY: dest.y, path: plan.path, turn: state.turn,
+        lethal: pv.lethal, push: !!pv.push, break: !!pv.break };
+    } else {
+      intent = { unitId: foe.id, tx: dest.x, ty: dest.y, dmg: 0, hit: 0,
+        kind: plan.path.length ? 'advance' : 'hold', targetId: null,
+        fromX: dest.x, fromY: dest.y, path: plan.path, turn: state.turn,
+        lethal: false, push: false, break: false };
+    }
+    intents.push(intent);
+  }
+  for (const [f, acted, moved] of saved) { f.acted = acted; f.moved = moved; }
+  state.intents = intents;
+  state.intentsTurn = state.turn;
+  return intents;
+}
+
+/** Committed intent for one foe, or null. */
+export function intentFor(state, foe) {
+  return (state.intents || []).find((i) => i.unitId === foe.id) || null;
+}
+
+/**
+ * Enemy-phase entry point (unchanged contract {path, target}): executes
+ * the committed telegraph if still valid, else replans fresh and marks
+ * the intent replanned so render can show the change honestly.
+ */
+export function planEnemyMove(state, foe) {
+  const intent = intentFor(state, foe);
+  if (intent && intent.turn === state.turn && foe.alive) {
+    const range = moveRange(state, foe);
+    if (intent.kind === 'attack') {
+      const victim = unitAt(state, intent.tx, intent.ty);
+      if (victim && victim.side === 'player') {
+        // Prefer the committed firing tile; else nearest reachable tile
+        // that still strikes the committed target tile.
+        let bestNode = null;
+        for (const node of range.values()) {
+          const d = manhattan(node.x, node.y, intent.tx, intent.ty);
+          if (d < foe.rangeMin || d > foe.rangeMax) continue;
+          const pref = (node.x === intent.fromX && node.y === intent.fromY) ? -100 : node.cost;
+          if (!bestNode || pref < bestNode.pref) bestNode = { node, pref };
+        }
+        if (bestNode) {
+          intent.executed = true;
+          return { path: pathTo(bestNode.node), target: victim, intent };
+        }
+      }
+    } else {
+      const node = range.get(`${intent.tx},${intent.ty}`);
+      if (node) {
+        intent.executed = true;
+        return { path: pathTo(node), target: null, intent };
+      }
+    }
+    intent.invalidated = true; // player broke the telegraph: replan below
+  }
+  const plan = planFresh(state, foe);
+  if (intent && intent.turn === state.turn) {
+    intent.replanned = true;
+    if (plan.target) { intent.tx = plan.target.x; intent.ty = plan.target.y; intent.kind = 'attack'; intent.targetId = plan.target.id; }
+  }
+  return plan;
+}
+
 // Honest telegraph for the HUD: what this foe intends, in one short
 // line. Runs the real planner, so the hint can never lie about the
 // move — only about dice the player has not seen yet.
 export function enemyIntent(state, foe) {
-  if (!foe.alive || foe.acted) return 'Spent — no action left.';
+  if (!foe.alive) return 'Spent — no action left.';
+  const committed = intentFor(state, foe);
+  if (committed && committed.turn === state.turn && state.phase === 'player') {
+    if (committed.kind === 'attack') {
+      const victim = unitAt(state, committed.tx, committed.ty);
+      const who = victim ? victim.name : `tile ${committed.tx},${committed.ty}`;
+      return committed.lethal
+        ? `TELEGRAPH: will strike ${who} — LETHAL (${committed.dmg} dmg, ${committed.hit}% hit). Push it or move ${who}!`
+        : `TELEGRAPH: will strike ${who} (${committed.dmg} dmg, ${committed.hit}% hit${committed.push ? ', pushes' : ''}${committed.break ? ', BREAK' : ''}).`;
+    }
+    return committed.kind === 'advance' ? 'TELEGRAPH: advancing.' : 'TELEGRAPH: holding position.';
+  }
+  if (foe.acted) return 'Spent — no action left.';
   if (isEnraged(foe)) return 'ENRAGED — hunting the weakest hero.';
   const plan = planEnemyMove(state, foe);
   if (plan.target) {

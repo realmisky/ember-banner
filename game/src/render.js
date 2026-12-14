@@ -950,112 +950,56 @@ function drawUnit(ctx, ui, unit) {
  * to an HP bar with status dots. Selected/hovered always show in full.
  */
 function drawUnitPlates(ctx, ui) {
-  const units = ui.state.units.filter((u) => u.alive);
-  const priority = (u) => (ui.selected === u || ui.hoverUnit === u ? 0
-    : u.side === 'player' ? 1 : 2);
-  const items = units.map((unit) => {
-    const pos = unitScreenPos(ui.state, unit);
-    const scale = (CLASSES[unit.cls].scale || 1) * depthScale(unit);
-    ctx.font = `700 13px ${FONT}`;
-    const nameW = ctx.measureText(unit.name).width;
-    const plateW = Math.max(72, Math.min(168, nameW + 22));
-    return {
-      unit, pos, scale, plateW, full: true,
-      baseY: pos.y - 134 * scale - 15, dy: 0, pri: priority(unit),
-    };
-  });
-  // Greedy lane assignment against already-placed plate rects.
-  const placed = [];
-  const tryLanes = (item, plateW, h) => {
-    for (const dy of [0, -34, -68, -102]) {
-      const rect = {
-        x: Math.max(6, Math.min(VIEW.width - plateW - 6, item.pos.x - plateW / 2)),
-        y: item.baseY + dy, w: plateW, h,
-      };
-      const clash = placed.some((r) => rect.x < r.x + r.w + 4 && rect.x + rect.w + 4 > r.x
-        && rect.y < r.y + r.h + 3 && rect.y + rect.h + 3 > r.y);
-      if (!clash) return rect;
+  // CLEAN v6 (game-ui-ux + art-direction critique gate): no nameplate pile.
+  // Every unit: small HP bar + weapon-type letter chip (icon+label, not
+  // color alone). Name only for selected/hover. Telegraph intent for foes.
+  const WTYPE={sword:'SW',axe:'AX',spear:'SP',bow:'BW',magic:'MG',mace:'MC',dagger:'DG',club:'CL'};
+  for (const unit of ui.state.units.filter(u=>u.alive)) {
+    const pos=unitScreenPos(ui.state,unit);
+    const scale=(CLASSES[unit.cls].scale||1)*depthScale(unit);
+    const y=pos.y-132*scale;
+    ctx.save(); ctx.globalAlpha=unit.fade;
+    const focus=ui.selected===unit||ui.hoverUnit===unit;
+    if(focus){
+      ctx.font=`700 14px ${FONT}`; const w=Math.max(84,ctx.measureText(unit.name).width+24);
+      rr(ctx,pos.x-w/2,y-30,w,24,8); ctx.fillStyle='rgba(18,12,32,0.92)'; ctx.fill();
+      ctx.strokeStyle='#ffd76a'; ctx.lineWidth=2; ctx.stroke();
+      text(ctx,unit.name,pos.x,y-18,{size:14,bold:true,align:'center'});
+      const b=Math.sin(ui.time*6)*3;
+      ctx.beginPath(); ctx.moveTo(pos.x-9,y-38+b); ctx.lineTo(pos.x+9,y-38+b); ctx.lineTo(pos.x,y-27+b); ctx.closePath();
+      ctx.fillStyle='#ffd76a'; ctx.fill();
     }
-    return null;
-  };
-  for (const item of [...items].sort((a, b) => a.pri - b.pri || a.baseY - b.baseY)) {
-    item.rect = tryLanes(item, item.plateW, 29);
-    if (!item.rect && item.pri === 2) {
-      // Crowded foe with no lane for its name: HP bar + status dots only.
-      item.full = false;
-      item.rect = tryLanes(item, 62, 15)
-        || { x: Math.max(6, item.pos.x - 31), y: item.baseY - 102, w: 62, h: 15 };
+    // HP bar 54px, side-colored edge
+    rr(ctx,pos.x-28,y-8,56,11,5); ctx.fillStyle='rgba(18,12,32,0.88)'; ctx.fill();
+    ctx.strokeStyle=unit.side==='player'?'#7db4ff':'#ff8a8a'; ctx.lineWidth=1.4; ctx.stroke();
+    hpBar(ctx,pos.x-25,y-5.5,50,unit,6);
+    const wt=WTYPE[CLASSES[unit.cls].wtype]||'';
+    if(wt){ rr(ctx,pos.x+30,y-10,24,15,4); ctx.fillStyle='rgba(18,12,32,0.88)'; ctx.fill();
+      ctx.strokeStyle='rgba(232,179,75,0.8)'; ctx.lineWidth=1.2; ctx.stroke();
+      text(ctx,wt,pos.x+42,y-2.5,{size:9.5,bold:true,align:'center',color:'#ffd76a'}); }
+    if(unit.wraith>0) text(ctx,`WRAITH ${unit.wraith}`,pos.x,y+12,{size:10,bold:true,align:'center',color:'#ff9a5c'});
+    // Exact telegraph (Into the Breach): arrow to intent tile + damage
+    const intent=(ui.state.intents||[]).find(i=>i.unitId===unit.id);
+    if(intent&&intent.kind==='attack'&&unit.side==='enemy'&&ui.state.phase==='player'){
+      const tc=tileCenter(intent.tx,intent.ty,0);
+      ctx.strokeStyle='rgba(255,77,77,0.9)'; ctx.lineWidth=3; ctx.setLineDash([7,5]);
+      ctx.beginPath(); ctx.moveTo(pos.x,pos.y-70*scale); ctx.lineTo(tc.x,tc.y-8); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(tc.x,tc.y,13,0,Math.PI*2); ctx.strokeStyle='#ff4d4d'; ctx.lineWidth=3; ctx.stroke();
+      rr(ctx,tc.x-22,tc.y-38,44,20,6); ctx.fillStyle='rgba(60,10,16,0.92)'; ctx.fill();
+      text(ctx,`-${intent.dmg}`,tc.x,tc.y-28,{size:13,bold:true,align:'center',color:'#ffb0b0'});
     }
-    if (!item.rect) {
-      item.rect = {
-        x: Math.max(6, Math.min(VIEW.width - item.plateW - 6, item.pos.x - item.plateW / 2)),
-        y: item.baseY - 102, w: item.plateW, h: 29,
-      };
-    }
-    placed.push(item.rect);
+    ctx.restore();
   }
-  // Draw back-to-front; priority plates last so they sit on top.
-  for (const item of [...items].sort((a, b) => b.pri - a.pri || a.pos.y - b.pos.y)) {
-    const { unit, pos, rect, full } = item;
+  // Banner points (Advance Wars capture): flag + owner color + label
+  for(const bp of (ui.state.bannerPoints||[])){
+    const tc=tileCenter(bp.x,bp.y,0);
     ctx.save();
-    ctx.globalAlpha = unit.fade;
-    // Leader tick from plate to head when staggered away from the unit.
-    if (rect.y + rect.h < pos.y - 120 * item.scale) {
-      ctx.strokeStyle = 'rgba(246,236,215,0.5)'; ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(pos.x, rect.y + rect.h);
-      ctx.lineTo(pos.x, pos.y - 118 * item.scale);
-      ctx.stroke();
-    }
-    rr(ctx, rect.x, rect.y, rect.w, rect.h, 8);
-    ctx.fillStyle = 'rgba(20,14,34,0.90)';
-    ctx.fill();
-    ctx.strokeStyle = unit.side === 'player' ? '#7db4ff' : '#ff8a8a';
-    ctx.lineWidth = ui.selected === unit || ui.hoverUnit === unit ? 2.6 : 1.7;
-    ctx.stroke();
-    const badges = [];
-    if (unit.status && unit.status.burning > 0) badges.push(['BURN', '#ff8a3c']);
-    if (unit.status && unit.status.marked > 0) badges.push(['MARK', '#ff4dd2']);
-    if (unit.status && unit.status.inspired > 0) badges.push(['INSPIRED', '#52e08a']);
-    if (unit.guarding) badges.push(['SHIELD', '#7db4ff']);
-    if (full) {
-      const size = fitSize(ctx, unit.name, rect.w - 14, 13.5, true);
-      text(ctx, unit.name, pos.x, rect.y + 9.5, { size, bold: true, align: 'center' });
-      hpBar(ctx, rect.x + 7, rect.y + 18, rect.w - 14, unit, 7);
-      if (badges.length) {
-        ctx.font = `700 9.5px ${FONT}`;
-        const widths = badges.map(([label]) => ctx.measureText(label).width + 14);
-        let bx = pos.x - (widths.reduce((a, b) => a + b, 0) + (badges.length - 1) * 4) / 2;
-        badges.forEach(([label, color], i) => {
-          rr(ctx, bx, rect.y - 19, widths[i], 15, 7);
-          ctx.fillStyle = 'rgba(20,14,34,0.92)'; ctx.fill();
-          ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.stroke();
-          text(ctx, label, bx + widths[i] / 2, rect.y - 8.5, {
-            size: 9.5, bold: true, align: 'center', color,
-          });
-          bx += widths[i] + 4;
-        });
-      }
-    } else {
-      hpBar(ctx, rect.x + 6, rect.y + 4, rect.w - 12, unit, 7);
-      badges.forEach(([, color], i) => {
-        ctx.beginPath();
-        ctx.arc(rect.x + rect.w - 4 - i * 11, rect.y - 5, 4, 0, Math.PI * 2);
-        ctx.fillStyle = color; ctx.fill();
-        ctx.strokeStyle = 'rgba(20,14,34,0.9)'; ctx.lineWidth = 1.4; ctx.stroke();
-      });
-    }
-    if (ui.selected === unit) {
-      const bounce = Math.sin(ui.time * 6) * 4;
-      const ay = rect.y - (badges.length ? 22 : 3) + bounce;
-      ctx.beginPath();
-      ctx.moveTo(pos.x - 11, ay - 13);
-      ctx.lineTo(pos.x + 11, ay - 13);
-      ctx.lineTo(pos.x, ay);
-      ctx.closePath();
-      ctx.fillStyle = '#ffd76a'; ctx.fill();
-      ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 2; ctx.stroke();
-    }
+    ctx.strokeStyle=bp.owner==='player'?'#7db4ff':bp.owner==='enemy'?'#ff8a8a':'#ffd76a'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.ellipse(tc.x,tc.y+6,30,12,0,0,Math.PI*2); ctx.stroke();
+    ctx.strokeStyle='#f6ecd7'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(tc.x,tc.y+6); ctx.lineTo(tc.x,tc.y-42); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tc.x,tc.y-42); ctx.lineTo(tc.x+26,tc.y-34); ctx.lineTo(tc.x,tc.y-26); ctx.closePath();
+    ctx.fillStyle=bp.owner==='player'?'#3f6fd8':bp.owner==='enemy'?'#c93b2e':'#e8b34b'; ctx.fill();
+    text(ctx,'BANNER',tc.x,tc.y+24,{size:10,bold:true,align:'center',color:'#fff6e0'});
     ctx.restore();
   }
 }
@@ -1140,7 +1084,7 @@ function drawUnitStrip(ctx, ui, unit, x, y, w, h) {
  * the way, full log still saved with L.
  */
 function drawLogToasts(ctx, ui) {
-  const lines = ui.state.log.slice(-3);
+  const lines = ui.state.log.slice(-1);
   lines.forEach((line, i) => {
     const age = lines.length - 1 - i; // 0 = newest
     const shown = ellipsize(ctx, line, 470, 13.5);
@@ -1354,48 +1298,33 @@ function drawFloaters(ctx, ui) {
 
 function drawBattleHud(ctx, ui) {
   const { state } = ui;
-  // Objective, top-left.
-  panel(ctx, 14, 8, 400, 60);
-  text(ctx, state.map.name.toUpperCase(), 28, 24, { size: 16, bold: true, color: '#ffd76a', font: FONT_DISPLAY });
-  text(ctx, state.map.objective, 28, 48, {
-    size: fitSize(ctx, state.map.objective, 374, 14), color: PALETTE.text,
-  });
-  drawTurnOrder(ctx, ui);
-  // Turn / phase, top-right.
-  panel(ctx, 1108, 8, 158, 60);
-  text(ctx, `TURN ${state.turn}`, 1187, 24, { size: 18, bold: true, align: 'center', font: FONT_DISPLAY });
-  text(ctx, state.phase === 'player' ? 'YOUR MOVE' : state.phase === 'enemy' ? 'ENEMY PHASE' : 'BATTLE OVER',
-    1187, 48, { size: 14, bold: true, align: 'center', color: state.phase === 'player' ? '#7db4ff' : '#ff8a8a' });
-
-  // Bottom band, slim: log toasts float over the meadow, one compact
-  // unit strip, small toggles, and a big END TURN. The field owns the
-  // rest of the screen.
+  // v6 CLEAN (design proof concept-ember-v6-design.jpg): ONE top bar,
+  // ONE bottom-left unit card, End Turn bottom-right. HUD <=15%.
+  panel(ctx, 14, 8, 1252, 52);
+  text(ctx, state.map.name.toUpperCase(), 28, 34, { size: 16, bold: true, color: '#ffd76a', font: FONT_DISPLAY });
+  text(ctx, ellipsize(ctx, state.map.objective, 430, 13.5), 190, 34, { size: 13.5, color: PALETTE.text });
+  text(ctx, `TURN ${state.turn}  |  ${state.phase === 'player' ? 'YOUR MOVE' : state.phase === 'enemy' ? 'ENEMY PHASE' : 'BATTLE OVER'}`,
+    640, 34, { size: 16, bold: true, align: 'center', color: state.phase === 'player' ? '#7db4ff' : '#ff8a8a' });
+  const held = (state.bannerPoints || []).filter(b => b.owner === 'player').length;
+  text(ctx, `BANNER ${held}/${(state.bannerPoints || []).length}   EMBER ${state.ember || 0}`,
+    1240, 34, { size: 14, bold: true, align: 'right', color: '#ffd76a' });
   drawLogToasts(ctx, ui);
   const focus = ui.hoverUnit || ui.selected;
   if (focus) drawUnitStrip(ctx, ui, focus, 14, 706, 772, 80);
   else {
     panel(ctx, 14, 706, 772, 80);
     text(ctx, 'Select a hero', 36, 730, { size: 20, bold: true, color: '#ffd76a' });
-    text(ctx, 'Blue tiles are movement. Red tiles are attack reach. Forest and ruins give cover, hills hit harder, flanking pays.',
+    text(ctx, 'Red arrows show exact enemy attacks. Push foes, win the weapon triangle, capture banner flags.',
       36, 758, { size: 14, color: PALETTE.muted });
-  }
-  const hoverTerr = ui.hover ? terrainAt(state, ui.hover.gx, ui.hover.gy) : null;
-  if (hoverTerr) {
-    text(ctx, hoverTerr.name, 896, 700, { size: 13, bold: true, align: 'center', color: '#ffd76a' });
   }
   button(ctx, ui, 'threat', 798, 706, 196, 38,
     ui.showThreat ? 'DANGER: ON (T)' : 'DANGER: OFF (T)',
     { size: 13, primary: !!ui.showThreat });
   button(ctx, ui, 'mute', 798, 750, 94, 36, ui.muted ? 'SOUND OFF' : 'SOUND ON', { size: 11.5 });
   button(ctx, ui, 'quit-title', 900, 750, 94, 36, 'TITLE', { size: 12.5 });
-  if (ui.showThreat && ui.hoverThreatText) {
-    text(ctx, ellipsize(ctx, ui.hoverThreatText, 300, 12, true), 896, 700,
-      { size: 12, bold: true, align: 'center', color: '#ffb35c' });
-  }
   const canEnd = state.phase === 'player' && !ui.busy && !ui.preview;
   button(ctx, ui, 'end-turn', 1006, 706, 260, 80, 'END TURN',
     { primary: canEnd, enabled: canEnd, size: 26, sub: 'Press E' });
-
   drawActionMenu(ctx, ui);
   drawPreview(ctx, ui);
 }
@@ -1507,8 +1436,8 @@ function drawTitle(ctx, ui) {
     text(ctx, v, 812, 562 + i * 19, { size: 14, color: PALETTE.text });
   });
 
-  button(ctx, ui, 'start-battle', 40, 706, 566, 62, 'START BATTLE', { primary: true, size: 26, sub: 'Kill them twice — wraiths burn for 3 turns!' });
-  text(ctx, '4 battles · 13 unit types · 7 abilities · every kill rises once as a wraith.',
+  button(ctx, ui, 'start-battle', 40, 706, 566, 62, 'START BATTLE', { primary: true, size: 26, sub: 'Read the telegraphs. Push. Capture. Kill them twice.' });
+  text(ctx, '4 battles · weapon triangle · exact telegraphs · banner captures · wraiths',
     935, 716, { size: 14, align: 'center', color: '#e8d9ae' });
 }
 
@@ -1594,7 +1523,11 @@ function drawHelp(ctx, ui) {
     ['BURNING', 'Emberfall survivors burn at their phase start.'],
     ['MARKED', 'Flank Strike calls a target: +2 damage from every hit.'],
     ['INSPIRED', 'Mending Light blesses: +2 ATK, +10 Hit, douses flames.'],
-    ['Weather', 'Rain sags arrows and gutters flames. Ashfall feeds fire.'],
+    ['TELEGRAPH', 'Red dashed arrow + number: that foe WILL hit that tile. Push it to rewrite.'],
+    ['WEAPON TRIANGLE', 'Spear > Sword > Axe > Spear. Advantage +3 DMG and BREAK: no counter.'],
+    ['PUSH', 'Knight/Warden/Brute/Emberfall shove 1 tile. Collision +4, river drowns.'],
+    ['BANNER POINTS', 'End move on a flag to capture: +Ember, heal. Hold all 2 turns to win.'],
+    ['FACING', 'Back attack +25%, side +10%. High ground +1 DMG downhill.'],
     ['Zone of control', 'Tiles beside an enemy cost +1 movement. Rogues ignore it.'],
     ['Flanking', 'An ally beside your target: +10 Hit, +2 DMG.'],
     ['Terrain', 'Forest and ruins give cover. Hills hit harder downhill.'],

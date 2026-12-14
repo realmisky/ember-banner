@@ -26,6 +26,7 @@ function makeUnit(name, clsKey, side, x, y, diff) {
     spd: c.spd,
     crit: c.crit,
     ability: c.ability,
+    wtype: c.wtype || 'sword', // weapon-triangle type (data.js / rules.js)
     cooldown: 0,
     guarding: false,
     // Lingering effects, counted in the owner's phases remaining.
@@ -38,7 +39,8 @@ function makeUnit(name, clsKey, side, x, y, diff) {
     alive: true,
     // Ember Wraith hook: the fallen rise once, burning, for 3 phases.
     wraith: 0, wraithUsed: false, fell: false,
-    facing: side === 'player' ? 1 : -1,
+    facing: side === 'player' ? 1 : -1, // render flip (scalar, kept for render.js)
+    faceDir: side === 'player' ? { x: 1, y: 0 } : { x: -1, y: 0 }, // v6 facing rules
     // Render-only animation offsets, in pixels from the unit's tile centre.
     ox: 0, oy: 0, flash: 0, lunge: 0, lungeX: 0, lungeY: 0, recoilX: 0, recoilY: 0, squash: 0, lean: 0, fade: 1,
     seedPhase: (nextId * 1.37) % (Math.PI * 2),
@@ -78,6 +80,12 @@ export function createBattle(mapIndex = 0, difficultyIndex = 1, squadIndex = 0) 
     weather: weatherForMap(mapIndex),
     log: [`${map.name} — ${map.objective}`, 'The fallen rise as Ember Wraiths for 3 turns. Kill them twice.', weatherForMap(mapIndex).blurb],
     stats: { damageDealt: 0, damageTaken: 0, kills: 0, unitsLost: 0, crits: 0, misses: 0 },
+    // v6: banner points (cloned from map), ember meter, hold-all clock,
+    // and committed enemy telegraphs (filled by ai.computeIntents).
+    bannerPoints: (map.bannerPoints || []).map(([x, y]) => ({ x, y, owner: null })),
+    emberMeter: { player: 0, enemy: 0 },
+    bannerHold: { player: 0, enemy: 0 },
+    intents: [], intentsTurn: 0,
     mvp: null,
   };
 }
@@ -148,7 +156,90 @@ export function beginPhase(state, side) {
     if (u.status.marked > 0) u.status.marked -= 1;
     if (u.status.inspired > 0) u.status.inspired -= 1;
   }
+  // v6 banner points: whoever ended their move standing on a point owns
+  // it (scan runs at every phase start, so a capture registers the moment
+  // the capturer's turn ends); the side now starting collects meter/heal
+  // and advances its hold-all clock.
+  events.push(...captureBannerPoints(state));
+  events.push(...tickBannerPoints(state, side));
   return events;
+}
+
+/** Point at (x,y), or null. */
+export function bannerPointAt(state, x, y) {
+  return (state.bannerPoints || []).find((pt) => pt.x === x && pt.y === y) || null;
+}
+
+/**
+ * Capture scan: a living unit standing on a point claims it for its side.
+ * main/render may also call endMove(state, unit) the moment a move ends
+ * for an immediate claim; the beginPhase scan is the safety net.
+ * Returns banner events {kind:'banner-capture', unit, point, side}.
+ */
+export function captureBannerPoints(state, onlyUnit = null) {
+  const events = [];
+  for (const pt of state.bannerPoints || []) {
+    const holder = unitAt(state, pt.x, pt.y);
+    if (!holder || (onlyUnit && holder.id !== onlyUnit.id)) continue;
+    if (pt.owner !== holder.side) {
+      pt.owner = holder.side;
+      pushLog(state, `${holder.name} captures a banner point for the ${holder.side === 'player' ? 'Ember Banner' : 'Ashen Court'}!`);
+      events.push({ kind: 'banner-capture', unit: holder, point: pt, side: holder.side, dmg: 0, killed: false });
+    }
+  }
+  return events;
+}
+
+/** Call when a unit ends its move: immediate banner capture. */
+export function endMove(state, unit) {
+  return captureBannerPoints(state, unit);
+}
+
+/**
+ * Start-of-turn banner income for `side`: +1 ember meter per held point,
+ * heal 3 to a holder standing on its own point, and the hold-all clock —
+ * owning every point at the start of 2 of your turns wins the battle.
+ */
+export function tickBannerPoints(state, side) {
+  const events = [];
+  const points = state.bannerPoints || [];
+  if (!points.length) return events;
+  if (!state.emberMeter) state.emberMeter = { player: 0, enemy: 0 };
+  if (!state.bannerHold) state.bannerHold = { player: 0, enemy: 0 };
+  for (const pt of points) {
+    if (pt.owner !== side) continue;
+    state.emberMeter[side] += 1;
+    const holder = unitAt(state, pt.x, pt.y);
+    if (holder && holder.side === side && holder.hp > 0) {
+      const healed = Math.min(3, holder.maxHp - holder.hp);
+      if (healed > 0) {
+        holder.hp += healed;
+        events.push({ kind: 'banner-heal', unit: holder, point: pt, side, dmg: -healed, healed, killed: false });
+      }
+    }
+  }
+  if (points.every((pt) => pt.owner === side)) {
+    state.bannerHold[side] += 1;
+    pushLog(state, `${side === 'player' ? 'Ember Banner' : 'Ashen Court'} holds every banner point (${state.bannerHold[side]}/2)!`);
+    events.push({ kind: 'banner-hold', unit: unitAt(state, points[0].x, points[0].y), point: points[0], side, hold: state.bannerHold[side], dmg: 0, killed: false });
+    if (state.bannerHold[side] >= 2 && !state.winner) {
+      state.winner = side;
+      state.phase = 'over';
+      pushLog(state, 'Every banner point held — the field is won without a rout!');
+    }
+  } else {
+    state.bannerHold[side] = 0;
+  }
+  return events;
+}
+
+/** Snapshot for HUD/render: owners, meter, hold clocks. */
+export function bannerStatus(state) {
+  return {
+    points: (state.bannerPoints || []).map((pt) => ({ ...pt })),
+    emberMeter: { ...(state.emberMeter || { player: 0, enemy: 0 }) },
+    bannerHold: { ...(state.bannerHold || { player: 0, enemy: 0 }) },
+  };
 }
 
 /** Apply (or refresh) a lingering effect. Durations never stack. */
@@ -204,6 +295,7 @@ export function riseWraiths(state) {
 
 export function checkBattleEnd(state) {
   riseWraiths(state);
+  if (state.winner) { state.phase = 'over'; return true; } // banner hold-all win
   const heroes = livingUnits(state, 'player').length;
   const foes = livingUnits(state, 'enemy').length;
   if (foes === 0) { state.phase = 'over'; state.winner = 'player'; return true; }

@@ -16,6 +16,17 @@
 // a red smear into a decision the player can argue with.
 import { moveRange, attackTiles, key } from './rules.js';
 import { livingUnits } from './state.js';
+import { computeIntents } from './ai.js';
+
+// v6 exact telegraphs live in ai.js (the planner commits them); re-exported
+// here because threat.js is the overlay module render/main already import.
+export { computeIntents };
+export { intentFor } from './ai.js';
+
+/** Committed intents striking tile (x,y): [{unitId,tx,ty,dmg,kind,...}] */
+export function intentsAt(state, x, y) {
+  return (state.intents || []).filter((i) => i.kind === 'attack' && i.tx === x && i.ty === y);
+}
 
 // Tiles one foe could strike after its best move. Its current tile is
 // part of its move range at cost 0, so standing still and swinging is
@@ -34,6 +45,13 @@ export function foeThreatTiles(state, foe) {
 // being threatened: computeThreat(state, 'player') answers "where can
 // the enemy hurt my heroes next phase?"
 export function computeThreat(state, side = 'player') {
+  // v6: commit exact telegraphs once at player-turn start. computeThreat
+  // is main's refresh hook at every phase flip; the turn guard keeps the
+  // commitment fixed while the player moves (pushing a foe shifts its
+  // intent tile in rules.resolvePush instead of replanning it away).
+  if (side === 'player' && state.phase === 'player' && state.intentsTurn !== state.turn) {
+    computeIntents(state);
+  }
   const attackers = livingUnits(state, side === 'player' ? 'enemy' : 'player')
     .filter((u) => !u.acted);
   const threat = new Map();
