@@ -3,6 +3,7 @@
 // and resolving a strike so the UI can explain exactly why a shot missed.
 import { BOARD } from './config.js';
 import { terrainAt, unitAt, livingUnits } from './state.js';
+import { weatherModifier } from './weather.js';
 
 export const key = (x, y) => `${x},${y}`;
 export const manhattan = (ax, ay, bx, by) => Math.abs(ax - bx) + Math.abs(ay - by);
@@ -145,7 +146,17 @@ export function previewCombat(state, attacker, defender, opts = {}) {
     reasons.push('Inspired: +10 Hit, +2 DMG');
   }
   if (defender.status && defender.status.burning > 0) {
-    reasons.push('Burning: 3 dmg at phase start');
+    const burn = state.weather ? state.weather.burningDamage : 3;
+    reasons.push(`Burning: ${burn} dmg at phase start`);
+  }
+  // The sky is a rule too: rain sags arrows, named like the rest.
+  const sky = weatherModifier(
+    state.weather, attacker,
+    Math.abs(attacker.x - defender.x) + Math.abs(attacker.y - defender.y),
+  );
+  if (sky) {
+    hit += sky.hit;
+    reasons.push(sky.label);
   }
 
   const guard = guardBonus(state, defender);

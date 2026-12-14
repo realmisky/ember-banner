@@ -2,6 +2,7 @@
 // whose phase it is, who has acted, and the running score of the fight.
 import { CLASSES, DIFFICULTIES, MAPS, SQUADS, TERRAIN } from './data.js';
 import { BOARD } from './config.js';
+import { weatherForMap } from './weather.js';
 
 let nextId = 1;
 
@@ -71,7 +72,8 @@ export function createBattle(mapIndex = 0, difficultyIndex = 1, squadIndex = 0) 
     turn: 1,
     phase: 'player', // 'player' | 'enemy' | 'over'
     winner: null,
-    log: [`${map.name} — ${map.objective}`],
+    weather: weatherForMap(mapIndex),
+    log: [`${map.name} — ${map.objective}`, weatherForMap(mapIndex).blurb],
     stats: { damageDealt: 0, damageTaken: 0, kills: 0, unitsLost: 0, crits: 0, misses: 0 },
     mvp: null,
   };
@@ -124,10 +126,11 @@ export function beginPhase(state, side) {
     if (!u.status) u.status = { burning: 0, marked: 0, inspired: 0 };
     if (u.status.burning > 0) {
       u.status.burning -= 1;
-      u.hp = Math.max(0, u.hp - 3);
+      const burnDmg = state.weather ? state.weather.burningDamage : 3;
+      u.hp = Math.max(0, u.hp - burnDmg);
       const killed = u.hp <= 0;
       if (killed) u.alive = false;
-      events.push({ kind: 'burning', unit: u, dmg: 3, killed });
+      events.push({ kind: 'burning', unit: u, dmg: burnDmg, killed });
     }
     if (u.status.marked > 0) u.status.marked -= 1;
     if (u.status.inspired > 0) u.status.inspired -= 1;
