@@ -70,4 +70,92 @@ export const sfx = {
   banner() { tone(196, 0.25, { type: 'sawtooth', gain: 0.07 }); tone(294, 0.3, { type: 'sawtooth', gain: 0.07, delay: 0.12 }); },
   victory() { [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, 0.34, { type: 'triangle', gain: 0.13, delay: i * 0.16 })); },
   defeat() { [392, 370, 349, 311].forEach((f, i) => tone(f, 0.45, { type: 'triangle', gain: 0.12, delay: i * 0.24 })); },
+  // Status-effect voices: a dry crackle for burning ticks, a soft
+  // chime when a target is marked, a warm swell for inspiration.
+  burning() { noise(0.3, { gain: 0.1, freq: 1100 }); tone(220, 0.25, { type: 'sawtooth', gain: 0.04, slide: -80 }); },
+  marked() { tone(1568, 0.16, { type: 'sine', gain: 0.08 }); tone(2093, 0.2, { type: 'sine', gain: 0.06, delay: 0.09 }); },
+  inspired() { [659, 880, 1318].forEach((f, i) => tone(f, 0.3, { type: 'triangle', gain: 0.07, delay: i * 0.1 })); },
+  threat() { tone(440, 0.1, { type: 'square', gain: 0.05 }); tone(440, 0.1, { type: 'square', gain: 0.05, delay: 0.14 }); },
 };
+
+// ---------------------------------------------------------------------------
+// Procedural score. A slow ember-lit loop in D minor: a low drone root,
+// a sparse plucked melody that never quite repeats the same bar twice,
+// and a soft war-drum heartbeat under battle. Everything is scheduled
+// a bar ahead with lookahead so timing never drifts, volume stays far
+// under the effects, and muting stops the scheduler outright. The
+// title screen gets the melody alone; battle adds the drum.
+// ---------------------------------------------------------------------------
+const SCALE = [293.66, 349.23, 392.0, 440.0, 523.25, 587.33, 698.46];
+const BASS_LINE = [73.42, 73.42, 87.31, 65.41];
+let musicTimer = null;
+let musicBar = 0;
+let musicMode = 'title';
+
+function pluck(freq, when, gainValue) {
+  const ac = ctx;
+  const osc = ac.createOscillator();
+  const g = ac.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(freq, when);
+  g.gain.setValueAtTime(gainValue, when);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + 1.4);
+  osc.connect(g).connect(ac.destination);
+  osc.start(when);
+  osc.stop(when + 1.5);
+}
+
+function drum(when, gainValue) {
+  const ac = ctx;
+  const osc = ac.createOscillator();
+  const g = ac.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(96, when);
+  osc.frequency.exponentialRampToValueAtTime(48, when + 0.22);
+  g.gain.setValueAtTime(gainValue, when);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + 0.3);
+  osc.connect(g).connect(ac.destination);
+  osc.start(when);
+  osc.stop(when + 0.35);
+}
+
+function scheduleBar() {
+  if (muted || !ctx) return;
+  const barStart = ctx.currentTime + 0.08;
+  const beat = 0.62;
+  // Drone root for the whole bar, quiet enough to feel, not hear.
+  pluck(BASS_LINE[musicBar % BASS_LINE.length] * 2, barStart, 0.035);
+  // Melody: a seeded-feeling walk over the scale. The pattern is
+  // derived from the bar number so consecutive bars differ but the
+  // loop stays musical instead of random.
+  const steps = [0, 2, 4, 3, 5, 4, 2, 1];
+  for (let i = 0; i < steps.length; i++) {
+    if ((musicBar + i) % 3 === 2) continue; // breathing room
+    const degree = steps[(i + musicBar) % steps.length];
+    pluck(SCALE[degree], barStart + i * beat * 0.5, 0.028);
+  }
+  if (musicMode === 'battle') {
+    drum(barStart, 0.11);
+    drum(barStart + beat * 2, 0.08);
+    drum(barStart + beat * 3.5, 0.06);
+  }
+  musicBar += 1;
+}
+
+export function startMusic(mode = 'title') {
+  musicMode = mode;
+  if (muted) return;
+  const ac = ensureCtx();
+  if (!ac || musicTimer) return;
+  scheduleBar();
+  musicTimer = setInterval(scheduleBar, 2480);
+}
+
+export function setMusicMode(mode) {
+  musicMode = mode;
+}
+
+export function stopMusic() {
+  if (musicTimer) clearInterval(musicTimer);
+  musicTimer = null;
+}

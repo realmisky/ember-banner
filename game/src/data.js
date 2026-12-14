@@ -19,22 +19,25 @@ export const TERRAIN = {
        blurb: 'The only way across. A fine place to hold.' },
 };
 
-// Abilities combine on purpose: Guard shields the line, Piercing deletes cover,
-// Fireball punishes clusters, Heal keeps the front standing, Cleave breaks a
-// surrounded foe, Flank Strike rewards a partner standing opposite.
+// Abilities combine on purpose, and three of them leave something behind:
+// Emberfall sets victims Burning (3 dmg at their phase start, 2 phases),
+// Flank Strike Marks its target (+2 damage from every later hit), and
+// Mending Light Inspires the healed hero (+2 ATK, +10 Hit) while dousing
+// flames. Guard shields the line, Piercing deletes cover, Cleave breaks a
+// surrounded foe. Sequencing abilities before allies swing is the game.
 export const ABILITIES = {
   guard:   { name: 'Shieldwall', icon: 'SHD', cooldown: 2,
              blurb: 'Brace: +4 DEF for you, +2 DEF for adjacent allies, until your next turn.' },
   pierce:  { name: 'Piercing Shot', icon: 'PCE', cooldown: 2,
              blurb: 'A shot that ignores all cover. +3 DMG.' },
   fireball:{ name: 'Emberfall', icon: 'FIR', cooldown: 3,
-             blurb: 'Hurl fire at a tile in range: every enemy on it and beside it burns. Ignores cover.' },
+             blurb: 'Fire on a tile and its neighbours. Ignores cover. Survivors Burn: 3 dmg at phase start, 2 phases.' },
   heal:    { name: 'Mending Light', icon: 'HEAL', cooldown: 1,
-             blurb: 'Restore 14 HP to an ally within 3 tiles.' },
+             blurb: 'Restore 14 HP within 3 tiles, douse Burning, and Inspire: +2 ATK, +10 Hit for 2 phases.' },
   cleave:  { name: 'Whirlwind', icon: 'CLV', cooldown: 2,
              blurb: 'Swing at every adjacent enemy at once.' },
   flank:   { name: 'Flank Strike', icon: 'FLK', cooldown: 2,
-             blurb: 'Guaranteed critical if an ally stands beside your target. +4 DMG.' },
+             blurb: 'Guaranteed critical if an ally stands beside your target. +4 DMG and Marks it: +2 from every hit.' },
   none:    { name: '—', icon: '', cooldown: 0, blurb: '' },
 };
 

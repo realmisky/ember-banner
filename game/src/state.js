@@ -27,6 +27,11 @@ function makeUnit(name, clsKey, side, x, y, diff) {
     ability: c.ability,
     cooldown: 0,
     guarding: false,
+    // Lingering effects, counted in the owner's phases remaining.
+    // burning: Emberfall leaves 3 damage ticking at phase start.
+    // marked:  the rogue's called target, +2 damage from every hit.
+    // inspired: Mending Light's blessing, +2 ATK and +10 Hit.
+    status: { burning: 0, marked: 0, inspired: 0 },
     moved: false,
     acted: false,
     alive: true,
@@ -100,17 +105,51 @@ export function turnOrder(state) {
     b.spd - a.spd || (a.side === b.side ? a.id - b.id : a.side === 'player' ? -1 : 1));
 }
 
-/** Start a fresh phase for `side`: refresh actions, tick cooldowns and guards. */
+/**
+ * Start a fresh phase for `side`: refresh actions, tick cooldowns and
+ * guards, and resolve lingering effects. Returns a list of events the
+ * sequencer can log and float — burning damage can kill, and a kill
+ * that happens silently off-screen reads as a bug, so every tick is
+ * reported with the unit it touched.
+ */
 export function beginPhase(state, side) {
   state.phase = side;
+  const events = [];
   for (const u of state.units) {
-    if (u.side !== side) continue;
+    if (u.side !== side || !u.alive) continue;
     u.moved = false;
     u.acted = false;
     u.guarding = false;
     if (u.cooldown > 0) u.cooldown -= 1;
+    if (!u.status) u.status = { burning: 0, marked: 0, inspired: 0 };
+    if (u.status.burning > 0) {
+      u.status.burning -= 1;
+      u.hp = Math.max(0, u.hp - 3);
+      const killed = u.hp <= 0;
+      if (killed) u.alive = false;
+      events.push({ kind: 'burning', unit: u, dmg: 3, killed });
+    }
+    if (u.status.marked > 0) u.status.marked -= 1;
+    if (u.status.inspired > 0) u.status.inspired -= 1;
   }
-  if (side === 'player') state.turn += 0; // turn increments when the enemy phase ends
+  return events;
+}
+
+/** Apply (or refresh) a lingering effect. Durations never stack. */
+export function applyStatus(unit, kind, phases = 2) {
+  if (!unit.status) unit.status = { burning: 0, marked: 0, inspired: 0 };
+  unit.status[kind] = Math.max(unit.status[kind], phases);
+}
+
+/** Short human labels for every effect currently on a unit. */
+export function statusLabels(unit) {
+  if (!unit.status) return [];
+  const labels = [];
+  if (unit.status.burning > 0) labels.push(`Burning ${unit.status.burning}`);
+  if (unit.status.marked > 0) labels.push(`Marked ${unit.status.marked}`);
+  if (unit.status.inspired > 0) labels.push(`Inspired ${unit.status.inspired}`);
+  if (unit.guarding) labels.push('Shieldwall');
+  return labels;
 }
 
 export function checkBattleEnd(state) {

@@ -35,16 +35,32 @@ Or serve the `game/` folder with any static HTTP server and open
   Shieldwall. A miss tells you why it missed.
 - **Terrain is the plan** — pine forest and ruined walls give cover, hills hit
   harder downhill, rivers block, and one stone bridge begs to be held.
-- **Abilities that combine** — Ser Kael's Shieldwall guards the line, Mira's
-  Piercing Shot deletes cover, Sylas's Emberfall punishes clusters, Liora's
-  Mending Light keeps the front standing, Bram's Whirlwind breaks a surround,
-  and Nyx's Flank Strike is a guaranteed crit beside a partner.
+- **Abilities that combine — and linger** — Ser Kael's Shieldwall guards the
+  line, Mira's Piercing Shot deletes cover, Bram's Whirlwind breaks a
+  surround. Three abilities leave something behind: Sylas's Emberfall sets
+  survivors **Burning** (3 damage at their phase start), Nyx's Flank Strike
+  **Marks** its target (+2 damage from every later hit, and the enemy pack
+  knows it), and Liora's Mending Light **Inspires** the healed hero (+2 ATK,
+  +10 Hit) while dousing flames. Sequence them before your allies swing.
+- **Danger overlay (T)** — the honest picture every tactics game owes you:
+  orange tiles are where the enemy can strike next phase, computed from real
+  movement ranges; deep red with a ! means three or more foes overlap there.
+  Hover a tile to hear exactly who threatens it.
+- **Zone of control** — tiles beside an enemy cost +1 movement, so front
+  lines hold and archers cannot be walked past for free. The rogue ignores
+  it entirely, which is exactly the kind of unfair the class is for.
 - **Three maps, three difficulties, three squads** — Ember Ford, Thornwood
   Pass and Ashen Keep Yard; Story / Normal / Hard; Balanced Banner, Iron
   Vanguard or Ember Arcanum.
-- **An enemy that thinks** — foes score every reachable tile: expected damage,
-  kills, hunting your cleric and mage, respecting counterattacks, ending
-  their move in cover.
+- **An enemy commander, not a dice cup** — foes focus fire on the wounded
+  and the back line, price counterattacks and exposure, keep spacing so
+  Emberfall cannot eat the whole line, and fall back to cover when badly
+  hurt. The Ash Warlord enrages below half health and hunts your weakest
+  hero. Hover any foe: its card states its real intent, computed by the
+  same planner that will move it.
+- **A living backdrop** — a far village with lit windows and a clock tower
+  under the ridge, drifting embers, and a procedural D-minor score with a
+  war-drum heartbeat in battle. All synthesized, no audio files.
 - **A map that ends** — rout the enemy force for a rated VICTORY!, or fall
   trying. Turns, kills, heroes standing and crits are tallied.
 
@@ -58,7 +74,9 @@ Or serve the `game/` folder with any static HTTP server and open
 | Arrow keys / WASD + Enter | Cursor and confirm without the mouse |
 | Tab | Next ready hero |
 | E | End turn |
-| M | Mute |
+| T | Danger overlay: where the enemy can strike next phase |
+| H | Help: every control and system on one panel |
+| M | Mute sound and music |
 
 ## Source layout
 
@@ -68,13 +86,14 @@ Or serve the `game/` folder with any static HTTP server and open
 | `serve.ts` | Tiny static server for local play |
 | `game/src/config.js` | Stage, board geometry, palette, seeded RNG |
 | `game/src/data.js` | Terrain, classes, abilities, squads, maps |
-| `game/src/state.js` | Live battle state, phases, turn order |
+| `game/src/state.js` | Live battle state, phases, turn order, lingering effects |
 | `game/src/rules.js` | Movement ranges, combat preview, strike resolution |
-| `game/src/ai.js` | Enemy planning: where to stand, whom to hit |
+| `game/src/ai.js` | Enemy commander: focus fire, retreats, boss enrage, intent telegraphs |
+| `game/src/threat.js` | Danger overlay: honest enemy threat map with named foes |
 | `game/src/art.js` | Unit characters, portraits, terrain decoration |
 | `game/src/render.js` | Battlefield, HUD, title menu, banners |
 | `game/src/input.js` | Mouse/keyboard in stage coordinates |
-| `game/src/audio.js` | Synthesized sound effects |
+| `game/src/audio.js` | Synthesized effects plus a procedural D-minor score |
 | `game/src/main.js` | Screens, turn flow, animation sequencing |
 
 Screenshots in `screenshots/` are real renders of the game

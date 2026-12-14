@@ -4,9 +4,10 @@
 // the title menu with roster and controls, and giant phase/victory banners.
 import { BOARD, VIEW, PALETTE, FONT, FONT_DISPLAY, tileOrigin, tileCenter } from './config.js';
 import { ABILITIES, CLASSES, DIFFICULTIES, MAPS, SQUADS, TERRAIN } from './data.js';
-import { terrainAt, terrainCharAt, turnOrder, livingUnits } from './state.js';
+import { terrainAt, terrainCharAt, turnOrder, livingUnits, statusLabels } from './state.js';
 import { drawTerrainDecor, drawUnitBody, drawPortrait } from './art.js';
 import { key } from './rules.js';
+import { threatFill } from './threat.js';
 
 const TILE_FILL = {
   '.': ['#5d9a4e', '#548c46'], '=': ['#b09a6d', '#a38c60'], F: ['#477d42', '#3f703b'],
@@ -131,6 +132,37 @@ function drawBackdrop(ctx, t) {
   for (const [x, y] of peaks) ctx.lineTo(x, y);
   ctx.lineTo(1280, 190); ctx.lineTo(0, 190);
   ctx.closePath(); ctx.fill();
+  // A far village along the ridge foot: pitched roofs and lit windows,
+  // small enough to read as a world beyond the battlefield without
+  // competing with it. Deterministic placement, no per-frame jitter.
+  for (let i = 0; i < 14; i++) {
+    const hx = 36 + i * 92 + ((i * 37) % 23);
+    const hw = 34 + ((i * 13) % 18);
+    const hh = 20 + ((i * 7) % 12);
+    const hy = 190 - hh;
+    ctx.fillStyle = 'rgba(58,42,72,0.92)';
+    ctx.fillRect(hx, hy, hw, hh);
+    ctx.beginPath();
+    ctx.moveTo(hx - 3, hy);
+    ctx.lineTo(hx + hw / 2, hy - 13);
+    ctx.lineTo(hx + hw + 3, hy);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(84,48,58,0.95)';
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,196,106,0.9)';
+    ctx.fillRect(hx + 6, hy + 8, 5, 6);
+    if (i % 2 === 0) ctx.fillRect(hx + hw - 12, hy + 8, 5, 6);
+  }
+  // Clock tower landmark, centre-left, so the skyline has a memory.
+  ctx.fillStyle = 'rgba(50,36,66,0.95)';
+  ctx.fillRect(452, 118, 26, 72);
+  ctx.beginPath();
+  ctx.moveTo(448, 118); ctx.lineTo(465, 92); ctx.lineTo(482, 118);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.arc(465, 134, 8, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(246,236,215,0.95)';
+  ctx.fill();
   // Drifting embers.
   for (let i = 0; i < 26; i++) {
     const x = (i * 173 + t * (12 + (i % 5) * 4)) % VIEW.width;
@@ -210,6 +242,25 @@ function drawBoard(ctx, ui) {
 
 function drawOverlayRow(ctx, ui, gy) {
   const { state } = ui;
+  // Danger overlay first, under the move/attack ranges: where the enemy
+  // can hurt you next phase, deepening where several foes overlap.
+  // Toggled with T; computed in threat.js from real movement ranges.
+  if (ui.showThreat && ui.threat) {
+    for (let gx = 0; gx < BOARD.cols; gx++) {
+      const entry = ui.threat.get(key(gx, gy));
+      if (!entry) continue;
+      const terr = terrainAt(state, gx, gy);
+      tilePolygon(ctx, gx, gy, terr.elev);
+      ctx.fillStyle = threatFill(entry.count);
+      ctx.fill();
+      if (entry.count >= 3) {
+        const c = tileCenter(gx, gy, terr.elev);
+        text(ctx, '!', c.x, c.y + 5, {
+          size: 17, bold: true, align: 'center', color: '#ffe9e9',
+        });
+      }
+    }
+  }
   for (let gx = 0; gx < BOARD.cols; gx++) {
     const k = key(gx, gy);
     const inMove = ui.moveTiles && ui.moveTiles.has(k);
@@ -330,8 +381,29 @@ function drawUnit(ctx, ui, unit) {
     ctx.stroke();
     text(ctx, unit.name, pos.x, py + 10, { size: 13.5, bold: true, align: 'center' });
     hpBar(ctx, px + 7, py + 19, plateW - 14, unit, 7);
-    if (unit.guarding) {
-      text(ctx, 'SHIELD', pos.x, py - 9, { size: 11, bold: true, align: 'center', color: '#7db4ff' });
+    // Status badges ride above the plate as small labelled pills, so a
+    // burning or marked unit is readable at board scale without opening
+    // its card. Colours match the floater that applied the effect.
+    const badges = [];
+    if (unit.status && unit.status.burning > 0) badges.push(['BURN', '#ff8a3c']);
+    if (unit.status && unit.status.marked > 0) badges.push(['MARK', '#ff4dd2']);
+    if (unit.status && unit.status.inspired > 0) badges.push(['INSPIRED', '#52e08a']);
+    if (unit.guarding) badges.push(['SHIELD', '#7db4ff']);
+    if (badges.length) {
+      const badgeW = 52;
+      let bx = pos.x - (badges.length * (badgeW + 4) - 4) / 2;
+      for (const [label, color] of badges) {
+        rr(ctx, bx, py - 20, badgeW, 15, 7);
+        ctx.fillStyle = 'rgba(20,14,34,0.9)';
+        ctx.fill();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        text(ctx, label, bx + badgeW / 2, py - 9, {
+          size: 9.5, bold: true, align: 'center', color,
+        });
+        bx += badgeW + 4;
+      }
     }
     if (ui.selected === unit) {
       const bounce = Math.sin(ui.time * 6) * 4;
@@ -396,6 +468,17 @@ function drawUnitCard(ctx, ui, unit, x, y, w, h) {
     const ready = unit.cooldown <= 0;
     text(ctx, `${ability.name}${ready ? '' : ` (cooldown ${unit.cooldown})`}`,
       x + 12, y + h - 14, { size: 13, bold: true, color: ready ? '#ffd76a' : PALETTE.muted });
+  }
+  // Lingering effects and, for foes, the commander's honest intent —
+  // the same planner that will move it, so the telegraph never lies.
+  const labels = statusLabels(unit);
+  if (labels.length) {
+    text(ctx, labels.join(' · '), x + 100, y + h - 14,
+      { size: 12.5, bold: true, color: '#ffb35c' });
+  }
+  if (unit.side === 'enemy' && ui.intentText) {
+    text(ctx, ui.intentText, x + 12, y + h - 34,
+      { size: 12.5, bold: true, color: '#ff9a9a' });
   }
 }
 
@@ -591,6 +674,14 @@ function drawBattleHud(ctx, ui) {
   button(ctx, ui, 'end-turn', 1108, 664, 158, 56, 'END TURN', { primary: canEnd, enabled: canEnd, size: 19, sub: 'Press E' });
   button(ctx, ui, 'mute', 1108, 730, 74, 40, ui.muted ? 'SOUND OFF' : 'SOUND ON', { size: 12 });
   button(ctx, ui, 'quit-title', 1192, 730, 74, 40, 'TITLE', { size: 13 });
+  // Danger overlay toggle: the single most useful button in tactics.
+  button(ctx, ui, 'threat', 906, 730, 190, 40,
+    ui.showThreat ? 'DANGER: ON (T)' : 'DANGER: OFF (T)',
+    { size: 13, primary: !!ui.showThreat });
+  if (ui.showThreat && ui.hoverThreatText) {
+    text(ctx, ui.hoverThreatText, 1001, 722,
+      { size: 12, bold: true, align: 'center', color: '#ffb35c' });
+  }
 
   drawActionMenu(ctx, ui);
   drawPreview(ctx, ui);
@@ -743,6 +834,53 @@ function drawEnd(ctx, ui) {
 }
 
 // ---------------------------------------------------------------------------
+// Help overlay (H): every control and every system, one panel. A tactics
+// game that hides its rules behind trial and error is not deep, it is
+// just rude — so the whole contract is printed here.
+// ---------------------------------------------------------------------------
+function drawHelp(ctx, ui) {
+  ctx.fillStyle = 'rgba(10,6,20,0.72)';
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  const x = 290;
+  const y = 92;
+  const w = 700;
+  const h = 616;
+  panel(ctx, x, y, w, h, PALETTE.panelEdge);
+  text(ctx, 'HOW TO COMMAND', x + w / 2, y + 44, {
+    size: 30, bold: true, align: 'center', color: '#ffd76a', font: FONT_DISPLAY,
+  });
+  const lines = [
+    ['Click / Arrows + Enter', 'Select a hero, move, then act. Right-click backs out.'],
+    ['Tab', 'Cycle to the next hero who has not acted.'],
+    ['E', 'End turn. The enemy commander answers as a pack.'],
+    ['T — Danger overlay', 'Orange tiles: where foes can strike next phase.'],
+    ['', 'Deep red with ! means three or more foes overlap there.'],
+    ['H', 'This panel. M mutes sound and music.'],
+    ['', ''],
+    ['BURNING', 'Emberfall survivors take 3 damage at their phase start.'],
+    ['MARKED', 'Flank Strike calls a target: +2 damage from every hit.'],
+    ['INSPIRED', 'Mending Light blesses: +2 ATK, +10 Hit, douses flames.'],
+    ['Zone of control', 'Tiles beside an enemy cost +1 movement. Rogues ignore it.'],
+    ['Flanking', 'An ally beside your target: +10 Hit, +2 DMG.'],
+    ['Terrain', 'Forest and ruins give cover. Hills hit harder downhill.'],
+    ['Hover a foe', 'Its card shows what it intends to do. Believe it.'],
+    ['', ''],
+    ['Win by defeating every foe. Lose if all six heroes fall.'],
+  ];
+  lines.forEach(([head, body], i) => {
+    const ly = y + 92 + i * 31;
+    if (head) {
+      text(ctx, head, x + 36, ly, { size: 15.5, bold: true, color: '#ffd76a' });
+    }
+    if (body) {
+      text(ctx, body, x + 252, ly, { size: 15.5, color: PALETTE.text });
+    }
+  });
+  text(ctx, 'Press H or click anywhere to return to the battle.', x + w / 2, y + h - 24, {
+    size: 14, align: 'center', color: PALETTE.muted,
+  });
+}
+
 export function drawGame(ctx, ui) {
   ui.buttons = [];
   ctx.save();
@@ -758,6 +896,7 @@ export function drawGame(ctx, ui) {
     drawFloaters(ctx, ui);
     drawBattleHud(ctx, ui);
     drawBanner(ctx, ui);
+    if (ui.showHelp) drawHelp(ctx, ui);
   }
   ctx.restore();
 }

@@ -12,6 +12,19 @@ export const manhattan = (ax, ay, bx, by) => Math.abs(ax - bx) + Math.abs(ay - b
  * tile the unit can end on (its own tile included at cost 0). Enemy-occupied
  * tiles block movement entirely; ally tiles can be passed through, not ended on.
  */
+/**
+ * Zone of control: tiles beside a living enemy are sticky. Slipping
+ * past a raider's axe should cost more than strolling through empty
+ * grass, or front lines mean nothing and every archer dies turn two.
+ * Entering a threatened tile costs +1 movement; the rogue ignores it
+ * entirely, which is exactly the kind of unfair the class is for.
+ */
+export function inZoneOfControl(state, unit, x, y) {
+  if (unit.cls === 'rogue') return false;
+  return livingUnits(state, unit.side === 'player' ? 'enemy' : 'player')
+    .some((foe) => manhattan(foe.x, foe.y, x, y) === 1);
+}
+
 export function moveRange(state, unit) {
   const best = new Map();
   const start = { x: unit.x, y: unit.y, cost: 0, prev: null };
@@ -28,7 +41,8 @@ export function moveRange(state, unit) {
       if (!terr || !terr.passable) continue;
       const occupant = unitAt(state, nx, ny);
       if (occupant && occupant.side !== unit.side) continue;
-      const cost = cur.cost + terr.cost;
+      const sticky = inZoneOfControl(state, unit, nx, ny) ? 1 : 0;
+      const cost = cur.cost + terr.cost + sticky;
       if (cost > unit.mov) continue;
       const k = key(nx, ny);
       if (!best.has(k) || cost < best.get(k).cost) {
@@ -118,6 +132,22 @@ export function previewCombat(state, attacker, defender, opts = {}) {
   const flanked = isFlanked(state, attacker, defender);
   if (flanked) { hit += 10; dmgBonus += 2; reasons.push('Flanked: +10 Hit, +2 DMG'); }
 
+  // Lingering effects, named like every other modifier so the preview
+  // panel never hides why the numbers moved. Marked is the rogue's
+  // called target; Inspired is the cleric's blessing on the attacker.
+  if (defender.status && defender.status.marked > 0) {
+    dmgBonus += 2;
+    reasons.push(`Marked target: +2 DMG`);
+  }
+  if (attacker.status && attacker.status.inspired > 0) {
+    hit += 10;
+    dmgBonus += 2;
+    reasons.push('Inspired: +10 Hit, +2 DMG');
+  }
+  if (defender.status && defender.status.burning > 0) {
+    reasons.push('Burning: 3 dmg at phase start');
+  }
+
   const guard = guardBonus(state, defender);
   if (guard > 0) reasons.push(`Shieldwall: +${guard} DEF`);
 
@@ -134,11 +164,20 @@ export function previewCombat(state, attacker, defender, opts = {}) {
     const counterDef = attacker.def + (atkTerr ? atkTerr.def : 0) + atkGuard;
     let counterHit = 92 - Math.max(0, attacker.spd - 4) * 2;
     if (!(opts.pierce || opts.magic) && atkTerr) counterHit -= atkTerr.cover;
+    // The defender swings back with its own blessing, and a marked
+    // attacker takes the same called-target penalty it dealt out.
+    let counterBonus = 0;
+    if (defender.status && defender.status.inspired > 0) {
+      counterHit += 10;
+      counterBonus += 2;
+    }
+    if (attacker.status && attacker.status.marked > 0) counterBonus += 2;
+    const counterDmg = Math.max(1, defender.atk + counterBonus - counterDef);
     counter = {
-      dmg: Math.max(1, defender.atk - counterDef),
+      dmg: counterDmg,
       hit: Math.max(5, Math.min(100, counterHit)),
       crit: defender.crit,
-      lethal: Math.max(1, defender.atk - counterDef) >= attacker.hp,
+      lethal: counterDmg >= attacker.hp,
     };
   }
 

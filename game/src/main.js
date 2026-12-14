@@ -7,15 +7,17 @@ import { VIEW, BOARD, createRandom, screenToTile, tileCenter } from './config.js
 import { ABILITIES, CLASSES } from './data.js';
 import {
   createBattle, terrainAt, unitAt, livingUnits, beginPhase, checkBattleEnd, pushLog,
+  applyStatus,
 } from './state.js';
 import {
   moveRange, pathTo, attackTiles, targetsFrom, previewCombat, resolveStrike,
   blastTiles, manhattan, key,
 } from './rules.js';
-import { planEnemyMove } from './ai.js';
+import { planEnemyMove, enemyIntent } from './ai.js';
+import { computeThreat, threatAt } from './threat.js';
 import { drawGame, unitScreenPos } from './render.js';
 import { createInput } from './input.js';
-import { sfx, setMuted, isMuted } from './audio.js';
+import { sfx, setMuted, isMuted, startMusic, setMusicMode, stopMusic } from './audio.js';
 
 const canvas = document.getElementById('game');
 const statusEl = document.getElementById('status');
@@ -57,7 +59,21 @@ const ui = {
   time: 0,
   preMove: null,
   pendingAbility: null,
+  // Danger overlay (T): where the enemy can strike next phase, and the
+  // honest one-line intent of the hovered foe.
+  showThreat: false,
+  threat: null,
+  intentText: null,
+  hoverThreatText: null,
+  showHelp: false,
 };
+
+// Recompute the danger picture after anything that changes who can
+// reach what: a move, a death, a phase flip. Cheap enough to call
+// freely; never called per frame.
+function refreshThreat() {
+  ui.threat = ui.state ? computeThreat(ui.state, 'player') : null;
+}
 
 function announce(message) { statusEl.textContent = message; }
 function wait(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
@@ -232,6 +248,13 @@ async function executeStrike(attacker, defender, opts = {}) {
     if (attacker.side === 'player') stats.damageDealt += result.dmg;
     else stats.damageTaken += result.dmg;
     pushLog(ui.state, `${attacker.name} hits ${defender.name} for ${result.dmg}${result.crit ? ' (CRITICAL)' : ''}.`);
+    // The rogue's flank work leaves a called target behind: every
+    // later hit on a marked foe lands 2 harder for two phases.
+    if (opts.markOnHit && !result.killed && defender.alive) {
+      applyStatus(defender, 'marked', 2);
+      addFloater(defender, 'MARKED!', '#ff4dd2', 23);
+      pushLog(ui.state, `${defender.name} is marked — +2 damage from every hit.`);
+    }
     if (result.killed) {
       sfx.death();
       addFloater(defender, 'DEFEATED!', '#ff6a6a', 26);
@@ -290,6 +313,14 @@ async function executeFireball(caster, cx, cy) {
       addFloater(victim, `-${result.dmg}`, '#ffb35c', 29);
       ui.state.stats.damageDealt += result.dmg;
       pushLog(ui.state, `Emberfall burns ${victim.name} for ${result.dmg}.`);
+      // Emberfall does not just hit — it leaves the victim burning for
+      // 3 damage at the start of each of its next two phases. Clusters
+      // the fireball cannot quite kill still have to move or die.
+      if (!result.killed && victim.alive) {
+        applyStatus(victim, 'burning', 2);
+        addFloater(victim, 'BURNING!', '#ff8a3c', 22);
+        pushLog(ui.state, `${victim.name} is burning!`);
+      }
       if (result.killed) {
         sfx.death();
         addFloater(victim, 'DEFEATED!', '#ff6a6a', 26);
@@ -307,9 +338,19 @@ async function executeHeal(cleric, ally) {
   await animateStrike(cleric, ally, 'heal');
   const amount = Math.min(14, ally.maxHp - ally.hp);
   ally.hp += amount;
+  // Mending Light also blesses: the healed hero fights inspired
+  // (+2 ATK, +10 Hit) for two phases, so healing a front-liner before
+  // their swing is a real sequencing decision, not just repair.
+  applyStatus(ally, 'inspired', 2);
+  // And it douses flames: a burning ally stops burning.
+  if (ally.status && ally.status.burning > 0) {
+    ally.status.burning = 0;
+    pushLog(ui.state, `The light douses the flames on ${ally.name}.`);
+  }
   burst(ally, '#52e08a', 20);
   addFloater(ally, `+${amount} HP`, '#52e08a', 28);
-  pushLog(ui.state, `${cleric.name} mends ${ally.name} for ${amount} HP.`);
+  addFloater(ally, 'INSPIRED!', '#aef0c0', 21);
+  pushLog(ui.state, `${cleric.name} mends ${ally.name} for ${amount} HP. ${ally.name} is inspired!`);
   await wait(460);
 }
 
@@ -318,6 +359,7 @@ async function executeHeal(cleric, ally) {
 // ---------------------------------------------------------------------------
 async function finishUnit(unit) {
   unit.acted = true;
+  refreshThreat();
   clearSelection();
   if (checkBattleEnd(ui.state)) { await endBattle(); return; }
   const next = livingUnits(ui.state, 'player').find((u) => !u.acted);
@@ -337,14 +379,38 @@ async function endBattle() {
   ui.busy = false;
 }
 
+// Lingering-effect ticks at phase start, shown — never silent. A hero
+// who burns to death off-screen reads as a bug; a floater and a log
+// line make it a consequence the player watched happen.
+async function playPhaseEvents(events) {
+  for (const event of events) {
+    if (event.kind !== 'burning') continue;
+    event.unit.flash = 1;
+    burst(event.unit, '#ff8a3c', 18);
+    addFloater(event.unit, `BURNING -${event.dmg}`, '#ff8a3c', 24);
+    pushLog(ui.state, `${event.unit.name} burns for ${event.dmg}.`);
+    if (event.killed) {
+      sfx.death();
+      addFloater(event.unit, 'DEFEATED!', '#ff6a6a', 26);
+      pushLog(ui.state, `${event.unit.name} succumbs to the flames!`);
+      if (event.unit.side === 'enemy') ui.state.stats.kills += 1;
+      else ui.state.stats.unitsLost += 1;
+    }
+    await wait(520);
+  }
+  if (events.length) refreshThreat();
+}
+
 async function runEnemyPhase() {
   if (checkBattleEnd(ui.state)) { await endBattle(); return; }
   ui.busy = true;
   clearSelection();
-  beginPhase(ui.state, 'enemy');
+  const foeEvents = beginPhase(ui.state, 'enemy');
   showBanner('ENEMY PHASE', 'Hold the line!', '#ff8a8a', 1.4);
   announce('Enemy phase.');
   await wait(1250);
+  await playPhaseEvents(foeEvents);
+  if (checkBattleEnd(ui.state)) { await endBattle(); return; }
 
   for (const foe of livingUnits(ui.state, 'enemy')) {
     if (!foe.alive || ui.state.phase === 'over') continue;
@@ -360,10 +426,13 @@ async function runEnemyPhase() {
   }
 
   ui.state.turn += 1;
-  beginPhase(ui.state, 'player');
+  const heroEvents = beginPhase(ui.state, 'player');
+  refreshThreat();
   showBanner('PLAYER PHASE', `Turn ${ui.state.turn} — command your heroes!`, '#7db4ff', 1.3);
   announce(`Turn ${ui.state.turn}. Your move.`);
   await wait(700);
+  await playPhaseEvents(heroEvents);
+  if (checkBattleEnd(ui.state)) { await endBattle(); return; }
   const first = livingUnits(ui.state, 'player').find((u) => !u.acted);
   if (first) selectUnit(first, { silent: true });
   ui.busy = false;
@@ -374,9 +443,11 @@ function startBattle() {
   ui.screen = 'battle';
   ui.busy = false;
   clearSelection();
+  startMusic('battle');
   sfx.confirm();
   showBanner('PLAYER PHASE', ui.state.map.objective, '#7db4ff', 1.6);
   announce(`Battle started on ${ui.state.map.name}. ${ui.state.map.objective}`);
+  refreshThreat();
   const first = livingUnits(ui.state, 'player')[0];
   if (first) selectUnit(first, { silent: true });
 }
@@ -394,7 +465,7 @@ function abilityUsable(unit) {
     case 'cleave': return foes.some((f) => manhattan(unit.x, unit.y, f.x, f.y) === 1);
     case 'fireball': return foes.some((f) => manhattan(unit.x, unit.y, f.x, f.y) <= 3);
     case 'heal': return livingUnits(ui.state, 'player')
-      .some((a) => a.hp < a.maxHp && manhattan(unit.x, unit.y, a.x, a.y) <= 3);
+      .some((a) => (a.hp < a.maxHp || (a.status && a.status.burning > 0)) && manhattan(unit.x, unit.y, a.x, a.y) <= 3);
     default: return false;
   }
 }
@@ -420,6 +491,7 @@ async function moveSelectedTo(node) {
   ui.pathPreview = null;
   await animateMove(unit, path);
   unit.moved = true;
+  refreshThreat();
   ui.busy = false;
   openActionMenu(unit);
 }
@@ -441,7 +513,7 @@ function beginTargeting(kind) {
   ui.pendingAbility = kind; // 'attack' | 'pierce' | 'flank' | 'fireball' | 'heal'
   if (kind === 'heal') {
     ui.targetable = new Set(livingUnits(ui.state, 'player')
-      .filter((a) => a.hp < a.maxHp && manhattan(unit.x, unit.y, a.x, a.y) <= 3)
+      .filter((a) => (a.hp < a.maxHp || (a.status && a.status.burning > 0)) && manhattan(unit.x, unit.y, a.x, a.y) <= 3)
       .map((u) => u.id));
     ui.attackTiles = new Set(attackTiles(ui.state, { ...unit, rangeMin: 0, rangeMax: 3 }).map((t) => key(t.x, t.y)));
   } else if (kind === 'fireball') {
@@ -548,7 +620,7 @@ async function handleTileClick(gx, gy) {
       const allyBeside = livingUnits(ui.state, 'player')
         .some((a) => a.id !== unit.id && manhattan(a.x, a.y, clicked.x, clicked.y) === 1);
       openPreview(unit, clicked,
-        { bonusDmg: 4, guaranteedCrit: allyBeside },
+        { bonusDmg: 4, guaranteedCrit: allyBeside, markOnHit: true },
         allyBeside ? 'FLANK STRIKE — GUARANTEED CRIT!' : 'FLANK STRIKE');
       ui.preview.abilityKey = 'flank';
       ui.targetable = null; ui.attackTiles = null;
@@ -606,11 +678,22 @@ async function handleButton(id) {
     case 'quit-title':
       ui.screen = 'title';
       ui.busy = false;
+      setMusicMode('title');
       refreshTitlePreview();
       break;
     case 'mute':
       ui.muted = !isMuted();
       setMuted(ui.muted);
+      if (ui.muted) stopMusic();
+      else startMusic(ui.screen === 'battle' ? 'battle' : 'title');
+      break;
+    case 'threat':
+      ui.showThreat = !ui.showThreat;
+      if (ui.showThreat) refreshThreat();
+      sfx.select();
+      announce(ui.showThreat
+        ? 'Danger overlay on: orange tiles are where the enemy can strike next phase. Deep red means three or more foes.'
+        : 'Danger overlay off.');
       break;
     case 'end-turn':
       if (ui.state.phase === 'player' && !ui.busy) { ui.busy = true; await runEnemyPhase(); }
@@ -650,6 +733,12 @@ function updateHover(x, y) {
   if (gx >= 0 && gy >= 0 && gx < BOARD.cols && gy < BOARD.rows) {
     ui.hover = { gx, gy };
     ui.hoverUnit = unitAt(ui.state, gx, gy);
+    // Honest telegraphs: the hovered foe's real intent, and who exactly
+    // threatens the hovered tile while the danger overlay is up.
+    ui.intentText = ui.hoverUnit && ui.hoverUnit.side === 'enemy'
+      ? enemyIntent(ui.state, ui.hoverUnit)
+      : null;
+    ui.hoverThreatText = ui.showThreat ? threatAt(ui.threat, gx, gy) : null;
     if (ui.mode === 'move' && ui.moveTiles && ui.selected) {
       const node = ui.moveTiles.get(key(gx, gy));
       ui.pathPreview = node ? pathTo(node) : null;
@@ -673,6 +762,7 @@ createInput(canvas, {
     }
     const hit = [...ui.buttons].reverse()
       .find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (ui.showHelp) { ui.showHelp = false; return; }
     if (hit) { handleButton(hit.id); return; }
     if (ui.screen === 'battle') {
       const { gx, gy } = screenToTile(x, y);
@@ -713,6 +803,11 @@ createInput(canvas, {
       }
     } else if (k === 'e' || k === 'E') {
       handleButton('end-turn');
+    } else if (k === 't' || k === 'T') {
+      handleButton('threat');
+    } else if (k === 'h' || k === 'H') {
+      ui.showHelp = !ui.showHelp;
+      sfx.select();
     }
     ui.hover = { gx: cur.gx, gy: cur.gy };
     ui.hoverUnit = unitAt(ui.state, cur.gx, cur.gy);
@@ -742,7 +837,8 @@ function stageShot(name) {
     'Turn 3 at Ember Ford. The bridge is ours — for now.',
     'Mira looses an arrow — Brigand Marksman takes 7.',
     'Ser Kael holds the bridge. Shieldwall raised!',
-    'Sylas readies Emberfall...',
+    'Emberfall leaves the Ogre Brute burning!',
+    'Nyx marks the Ash Raider — every hit lands harder.',
   ];
 
   if (name === 'victory') {
@@ -774,6 +870,13 @@ function stageShot(name) {
   place(byCls('raider', 2), 9, 7, 28);
   place(byCls('warlord'), 10, 5, 44);
   kael.guarding = true;
+  // The new systems, visible in frame: a burning brute, a marked
+  // raider, an inspired knight, and the danger overlay switched on.
+  applyStatus(byCls('brute'), 'burning', 2);
+  applyStatus(byCls('raider', 0), 'marked', 2);
+  applyStatus(kael, 'inspired', 2);
+  ui.showThreat = true;
+  refreshThreat();
 
   if (name === 'preview') {
     selectUnit(kael, { silent: true });

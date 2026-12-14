@@ -248,7 +248,64 @@ export function drawUnitBody(ctx, unit, pose) {
   drawHeadgear(ctx, unit.cls, col, headY, headW);
 
   drawWeaponArm(ctx, unit.cls, col, raise, pose);
+  drawStatusAura(ctx, unit, pose);
   ctx.restore();
+}
+
+// Lingering effects drawn on the body itself, so the board tells the
+// story without badges: flames licking a burning unit, a magenta
+// reticle hovering over a marked target, green-gold motes rising off
+// an inspired hero, and a red heat shimmer around an enraged warlord.
+// All of it is anchored to the unit's own silhouette — nothing floats
+// free of the character it belongs to.
+function drawStatusAura(ctx, unit, pose) {
+  const t = pose.t + unit.seedPhase;
+  const status = unit.status || {};
+  if (status.burning > 0) {
+    for (let i = 0; i < 5; i++) {
+      const fx = -16 + i * 8 + Math.sin(t * 9 + i * 1.7) * 2.5;
+      const fh = 13 + Math.sin(t * 11 + i * 2.3) * 5;
+      poly(ctx, [[fx - 4, -6], [fx, -6 - fh], [fx + 4, -6]],
+        i % 2 ? '#ff8a3c' : '#ffc46a', 0);
+    }
+    poly(ctx, [[-7, -52], [0, -72 - Math.sin(t * 10) * 4], [7, -52]],
+      'rgba(255,122,60,0.75)', 0);
+  }
+  if (status.marked > 0) {
+    const my = -128 + Math.sin(t * 4) * 3;
+    ctx.save();
+    ctx.strokeStyle = '#ff4dd2';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(0, my, 9, 0, Math.PI * 2);
+    ctx.stroke();
+    for (const [dx, dy] of [[0, -14], [0, 14], [-14, 0], [14, 0]]) {
+      ctx.beginPath();
+      ctx.moveTo(dx * 0.72, my + dy * 0.72);
+      ctx.lineTo(dx, my + dy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (status.inspired > 0) {
+    for (let i = 0; i < 6; i++) {
+      const rise = ((t * 0.55 + i / 6) % 1) * 86;
+      const mx = Math.sin(t * 2.4 + i * 2.1) * 19;
+      ctx.save();
+      ctx.globalAlpha = 0.85 - rise / 110;
+      star(ctx, mx, -8 - rise, 4.2, i % 2 ? '#aef0c0' : '#ffd76a', 0);
+      ctx.restore();
+    }
+  }
+  if (unit.cls === 'warlord' && unit.hp <= unit.maxHp / 2 && unit.alive) {
+    ctx.save();
+    ctx.globalAlpha = 0.35 + Math.sin(t * 6) * 0.14;
+    ctx.beginPath();
+    ctx.ellipse(0, -56, 40, 62, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,60,40,0.30)';
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
 function drawCape(ctx, cls, col, sway, bob) {
