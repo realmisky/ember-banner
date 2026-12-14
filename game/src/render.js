@@ -1,7 +1,9 @@
 // Ember Banner — rendering: the angled 3/4 battlefield, big unit characters
-// with name+HP plates, a layered village-and-mountains world around the board, range overlays that never hide it, the full HUD
-// (turn-order bar, unit card with stat bars, damage preview, minimap, log),
-// the title menu with roster and controls, and giant phase/victory banners.
+// that breathe, bound, lunge and recoil, a layered living world around the
+// board (dusk sky, birds, village, animated river), textured tiles, range
+// overlays that never hide the ground, a slim HUD (turn-order bar, compact
+// unit strip, fading log toasts, damage preview), the title menu, and
+// phase banners that slide across the field.
 import { BOARD, VIEW, PALETTE, FONT, FONT_DISPLAY, tileOrigin, tileCenter } from './config.js';
 import { ABILITIES, CLASSES, DIFFICULTIES, MAPS, SQUADS, TERRAIN } from './data.js';
 import { terrainAt, terrainCharAt, turnOrder, livingUnits, statusLabels } from './state.js';
@@ -366,6 +368,54 @@ function drawBackdrop(ctx, t, ui) {
     ctx.fillStyle = ['rgba(255,170,110,0.9)', 'rgba(246,236,215,0.85)', 'rgba(255,120,140,0.85)'][i % 3];
     ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
   }
+  // Birds crossing the dusk, two loose flocks on slow sine paths.
+  ctx.strokeStyle = 'rgba(30,20,44,0.75)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  for (let flock = 0; flock < 2; flock++) {
+    const fx = ((t * (16 + flock * 7) + flock * 640) % (VIEW.width + 320)) - 160;
+    const fy = 58 + flock * 34 + Math.sin(t * 0.5 + flock * 2) * 8;
+    for (let i = 0; i < 5; i++) {
+      const bx = fx + (i % 3) * 26 - Math.floor(i / 3) * 13;
+      const by = fy + Math.abs(i - 2) * 7 + Math.sin(t * 3 + i) * 2;
+      const flap = Math.sin(t * 9 + i * 1.7) * 4.5;
+      ctx.beginPath();
+      ctx.moveTo(bx - 8, by - flap); ctx.quadraticCurveTo(bx - 3, by + 2, bx, by);
+      ctx.quadraticCurveTo(bx + 3, by + 2, bx + 8, by - flap);
+      ctx.stroke();
+    }
+  }
+  // God rays fanning from the low sun across the village roofs.
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 4; i++) {
+    const sway = Math.sin(t * 0.22 + i * 1.9) * 26;
+    const grad = ctx.createLinearGradient(1066, 86, 300 + i * 210 + sway, 470);
+    grad.addColorStop(0, 'rgba(255,186,110,0.10)');
+    grad.addColorStop(1, 'rgba(255,186,110,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(1066, 86);
+    ctx.lineTo(240 + i * 220 + sway, 470);
+    ctx.lineTo(360 + i * 220 + sway, 470);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  // Foreground meadow fringe: swaying grass blades + flowers along the
+  // bottom edge, in front of everything, framing the slim HUD strip.
+  for (let i = 0; i < 90; i++) {
+    const x = hash2(i, 31, 41) * VIEW.width;
+    const hgt = 14 + hash2(i, 33, 42) * 26;
+    const sway = Math.sin(t * 1.6 + i * 0.7) * 4;
+    ctx.strokeStyle = i % 4 === 0 ? 'rgba(72,128,66,0.95)' : 'rgba(38,84,44,0.95)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(x, VIEW.height);
+    ctx.quadraticCurveTo(x + sway * 0.4, VIEW.height - hgt * 0.6, x + sway, VIEW.height - hgt);
+    ctx.stroke();
+    if (i % 9 === 0) {
+      ctx.fillStyle = ['#ffb35c', '#f6ecd7', '#ff8aa0'][i % 3];
+      ctx.beginPath(); ctx.arc(x + sway, VIEW.height - hgt - 2, 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   // Drifting embers over everything, sparse.
   for (let i = 0; i < 20; i++) {
     const x = (i * 173 + t * (12 + (i % 5) * 4)) % VIEW.width;
@@ -601,17 +651,77 @@ function drawBoard(ctx, ui) {
         ctx.closePath(); ctx.fillStyle = front; ctx.fill();
       }
       tilePolygon(ctx, gx, gy, terr.elev);
+      const tc = tileCenter(gx, gy, terr.elev);
       if (ch === 'W') {
-        const c = tileCenter(gx, gy, terr.elev);
-        const river = ctx.createLinearGradient(c.x, c.y - 26, c.x, c.y + 26);
+        const river = ctx.createLinearGradient(tc.x, tc.y - 26, tc.x, tc.y + 26);
         const riverCols = [['#3d96d8', '#1f639e'], ['#2e8a8a', '#1c5c66'], ['#c96a3a', '#8a3a24']];
         const rc = riverCols[state.mapIndex] || riverCols[0];
         river.addColorStop(0, rc[0]); river.addColorStop(1, rc[1]);
         ctx.fillStyle = river;
       } else {
+        // Every tile is lit, not flat: warm light pools toward the
+        // upper-right sun, the far corner falls into shade, and back
+        // rows sit a touch dimmer than front rows (one camera, depth).
+        const lit = ctx.createLinearGradient(tc.x - 46, tc.y + 24, tc.x + 46, tc.y - 24);
+        lit.addColorStop(0, 'rgba(16,26,14,0.20)');
+        lit.addColorStop(0.55, 'rgba(255,255,255,0)');
+        lit.addColorStop(1, 'rgba(255,206,140,0.16)');
         ctx.fillStyle = fills[ch][(gx + gy) % 2];
+        ctx.fill();
+        tilePolygon(ctx, gx, gy, terr.elev);
+        ctx.fillStyle = lit;
       }
       ctx.fill();
+      // Ground texture clipped inside the tile: grass flecks, dirt
+      // clods, stone cracks — deterministic hash, never flickers.
+      ctx.save();
+      tilePolygon(ctx, gx, gy, terr.elev);
+      ctx.clip();
+      if (ch === '.' || ch === 'F' || ch === 'H') {
+        for (let i = 0; i < 9; i++) {
+          const nx = tc.x - 40 + hash2(gx, gy, 80 + i) * 82;
+          const ny = tc.y - 18 + hash2(gx, gy, 90 + i) * 36;
+          ctx.strokeStyle = i % 3 ? 'rgba(24,64,28,0.5)' : 'rgba(140,190,96,0.55)';
+          ctx.lineWidth = 1.7;
+          ctx.beginPath(); ctx.moveTo(nx, ny); ctx.lineTo(nx + 2.5, ny - 5); ctx.stroke();
+        }
+      } else if (ch === '=') {
+        ctx.strokeStyle = 'rgba(96,74,44,0.55)'; ctx.lineWidth = 3;
+        for (const dy of [-9, 9]) {
+          ctx.beginPath();
+          ctx.moveTo(tc.x - 46, tc.y + dy);
+          ctx.quadraticCurveTo(tc.x, tc.y + dy + (hash2(gx, gy, 95) - 0.5) * 7, tc.x + 46, tc.y + dy);
+          ctx.stroke();
+        }
+        for (let i = 0; i < 6; i++) {
+          ctx.fillStyle = 'rgba(120,96,60,0.6)';
+          ctx.beginPath();
+          ctx.ellipse(tc.x - 36 + hash2(gx, gy, 100 + i) * 74,
+            tc.y - 14 + hash2(gx, gy, 110 + i) * 28, 3.4, 1.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (ch === 'R') {
+        ctx.strokeStyle = 'rgba(40,34,56,0.5)'; ctx.lineWidth = 1.6;
+        for (let i = 0; i < 3; i++) {
+          const sx = tc.x - 30 + hash2(gx, gy, 120 + i) * 56;
+          ctx.beginPath();
+          ctx.moveTo(sx, tc.y - 12 + i * 9);
+          ctx.lineTo(sx + 12, tc.y - 6 + i * 9);
+          ctx.lineTo(sx + 20, tc.y - 11 + i * 9);
+          ctx.stroke();
+        }
+      } else if (ch === 'B') {
+        ctx.fillStyle = 'rgba(255,220,170,0.10)';
+        ctx.fillRect(tc.x - 46, tc.y - 24, 92, 12);
+      }
+      // Depth dimming: far rows recede into the dusk.
+      const dim = (1 - gy / (BOARD.rows - 1)) * 0.13;
+      if (dim > 0.01) {
+        ctx.fillStyle = `rgba(30,22,52,${dim.toFixed(3)})`;
+        ctx.fillRect(tc.x - 52, tc.y - 30, 104, 60);
+      }
+      ctx.restore();
+      tilePolygon(ctx, gx, gy, terr.elev);
       ctx.strokeStyle = 'rgba(23,18,33,0.20)';
       ctx.lineWidth = 1.3;
       ctx.stroke();
@@ -724,13 +834,15 @@ function drawUnit(ctx, ui, unit) {
   ctx.globalAlpha = unit.fade;
   // Contact shadow: soft outer pool + darker core hugging the feet,
   // thrown lower-left by the upper-right sun. Nothing floats.
+  const air = Math.max(0, Math.min(1, -(unit.oy || 0) / 18));
+  const shScale = scale * (1 - air * 0.34);
   ctx.beginPath();
-  ctx.ellipse(pos.x - 5, pos.y + 6, 40 * scale, 12.5 * scale, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(10,20,10,0.30)';
+  ctx.ellipse(pos.x - 5, pos.y + 6, 40 * shScale, 12.5 * shScale, 0, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(10,20,10,${(0.30 - air * 0.13).toFixed(3)})`;
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(pos.x - 2, pos.y + 5, 30 * scale, 9 * scale, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(8,16,8,0.45)';
+  ctx.ellipse(pos.x - 2, pos.y + 5, 30 * shScale, 9 * shScale, 0, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(8,16,8,${(0.45 - air * 0.2).toFixed(3)})`;
   ctx.fill();
   // Side ring on the ground plane.
   ctx.beginPath();
@@ -767,11 +879,22 @@ function drawUnit(ctx, ui, unit) {
 
   ctx.save();
   if (acted) ctx.globalAlpha = unit.fade * 0.55;
-  ctx.translate(pos.x + unit.lunge * unit.facing, pos.y + 4);
-  // Sprite hook: when the parent integrates rendered sprites as
-  // window.__emberSprites[cls] (image/canvas, feet at bottom-centre),
-  // draw it depth-scaled and flipped by facing; else the canvas body.
+  // Body physics, all anchored at the feet: idle breathing (slow
+  // scaleY swell) + weight sway, hop/lunge squash-stretch from main.js,
+  // recoil shove from hits, and a toppling fall when defeated.
+  const moving = ui.movingUnitId === unit.id;
   const attacking = ui.attackingUnitId === unit.id;
+  const reduced = ui.settings && ui.settings.reducedMotion;
+  const breathe = reduced ? 0 : Math.sin(ui.time * 2.1 + unit.seedPhase);
+  const sway = reduced ? 0 : Math.sin(ui.time * 1.35 + unit.seedPhase * 1.7) * 0.022;
+  const hopBob = moving ? Math.abs(Math.sin(ui.time * 13 + unit.seedPhase)) * 3.5 : 0;
+  const squash = unit.squash || 0;
+  const fall = unit.alive ? 0 : (1 - unit.fade) * (unit.facing || 1) * 1.25;
+  ctx.translate(
+    pos.x + (unit.lungeX || 0) + (unit.recoilX || 0),
+    pos.y + 4 + (unit.lungeY || 0) + (unit.recoilY || 0));
+  ctx.rotate(sway + (unit.lean || 0) + fall);
+  ctx.scale(1 - squash * 0.55, 1 + squash + breathe * 0.016);
   const sprite = (typeof window !== 'undefined' && window.__emberSprites)
     ? (attacking && window.__emberSprites[unit.cls + ':attack']
       ? window.__emberSprites[unit.cls + ':attack']
@@ -779,19 +902,13 @@ function drawUnit(ctx, ui, unit) {
   if (sprite && sprite.width > 0) {
     const h = 205 * scale;
     const wdt = h * (sprite.width / sprite.height);
-    const bob = ui.movingUnitId === unit.id
-      ? Math.abs(Math.sin(ui.time * 14 + unit.seedPhase)) * 4
-      : Math.sin(ui.time * 2.2 + unit.seedPhase) * 1.6;
+    const bob = breathe * 2.4 + hopBob;
     ctx.scale(unit.facing, 1);
     // Feet anchor at 80.21% of sprite height: plant feet on the tile.
     ctx.drawImage(sprite, -wdt / 2, -h * 0.8021 - bob, wdt, h);
   } else {
     ctx.scale(depthScale(unit), depthScale(unit));
-    drawUnitBody(ctx, unit, {
-      t: ui.time,
-      moving: ui.movingUnitId === unit.id,
-      attacking: ui.attackingUnitId === unit.id,
-    });
+    drawUnitBody(ctx, unit, { t: ui.time, moving, attacking });
   }
   ctx.restore();
 
@@ -928,7 +1045,7 @@ function drawTurnOrder(ctx, ui) {
   const order = turnOrder(ui.state);
   const w = 30, gap = 3;
   const totalW = order.length * (w + gap) - gap;
-  const x0 = 640 - totalW / 2 + 24;
+  const x0 = 640 - totalW / 2;
   panel(ctx, x0 - 10, 8, totalW + 20, 60);
   text(ctx, 'TURN ORDER', x0 + totalW / 2, 16, { size: 10.5, bold: true, align: 'center', color: PALETTE.muted });
   order.forEach((unit, i) => {
@@ -945,72 +1062,83 @@ function drawTurnOrder(ctx, ui) {
   });
 }
 
-function drawUnitCard(ctx, ui, unit, x, y, w, h) {
-  panel(ctx, x, y, w, h, unit.side === 'player' ? 'rgba(125,180,255,0.7)' : 'rgba(255,138,138,0.7)');
-  drawPortrait(ctx, unit, x + 12, y + 10, 68, 82, ui.time);
-  // Ability lives under the portrait; the right column never shares its line.
-  const ability = ABILITIES[unit.ability];
-  if (ability && unit.ability !== 'none') {
-    const ready = unit.cooldown <= 0;
-    const label = ready ? ability.name : `${ability.name} (${unit.cooldown})`;
-    const size = fitSize(ctx, label, 80, 12, true);
-    text(ctx, label, x + 46, y + h - 24, {
-      size, bold: true, align: 'center', color: ready ? '#ffd76a' : PALETTE.muted,
-    });
-    text(ctx, ready ? 'READY' : 'COOLDOWN', x + 46, y + h - 9, {
-      size: 9, bold: true, align: 'center', color: PALETTE.muted,
-    });
-  }
-  const rx = x + 94, rw = w - 94 - 16;
-  const nameSize = fitSize(ctx, unit.name, rw - 118, 21, true);
-  text(ctx, unit.name, rx, y + 22, { size: nameSize, bold: true });
-  text(ctx, `HP ${unit.hp}/${unit.maxHp}`, x + w - 16, y + 22, {
-    size: 15, bold: true, align: 'right', color: '#aef0c0',
-  });
+/**
+ * Compact unit strip along the bottom edge: portrait, name, HP and the
+ * five stats as inline chips. One low band, no box tower — the field
+ * keeps the screen, the strip just answers "who is this, how hurt".
+ */
+function drawUnitStrip(ctx, ui, unit, x, y, w, h) {
+  panel(ctx, x, y, w, h, unit.side === 'player' ? 'rgba(125,180,255,0.65)' : 'rgba(255,138,138,0.65)');
+  drawPortrait(ctx, unit, x + 10, y + 8, 52, 64, ui.time);
+  const rx = x + 76;
+  const nameSize = fitSize(ctx, unit.name, 300, 20, true);
+  text(ctx, unit.name, rx, y + 20, { size: nameSize, bold: true });
   const sub = `${CLASSES[unit.cls].title} · ${CLASSES[unit.cls].weapon}`;
-  text(ctx, sub, rx, y + 43, { size: fitSize(ctx, sub, rw - 132, 13), color: PALETTE.muted });
-  hpBar(ctx, x + w - 142, y + 38, 126, unit, 11);
-  const bars = [
+  text(ctx, sub, rx + ctx.measureText(unit.name).width + 18, y + 21,
+    { size: 13, color: PALETTE.muted });
+  text(ctx, `HP ${unit.hp}/${unit.maxHp}`, x + w - 16, y + 20,
+    { size: 16, bold: true, align: 'right', color: '#aef0c0' });
+  hpBar(ctx, rx, y + 34, w - 76 - 118, unit, 10);
+  // Stat chips: label + value + mini bar, one row.
+  const chips = [
     ['ATK', unit.atk, 16, '#ff9a5c'], ['DEF', unit.def, 10, '#7db4ff'],
     ['MOV', unit.mov, 7, '#52e0c8'], ['RNG', unit.rangeMax, 3, '#ffd76a'],
     ['SPD', unit.spd, 13, '#c39aff'],
   ];
-  bars.forEach(([label, value, max, color], i) => {
-    statBar(ctx, rx + (i % 3) * 122, y + 68 + Math.floor(i / 3) * 23, 50, label, value, max, color);
+  chips.forEach(([label, value, max, color], i) => {
+    const cx = rx + i * 104;
+    text(ctx, label, cx, y + 62, { size: 11.5, bold: true, color: PALETTE.muted });
+    text(ctx, String(value), cx + 34, y + 62, { size: 15, bold: true, color });
+    rr(ctx, cx + 52, y + 58, 38, 7, 3.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill();
+    rr(ctx, cx + 52, y + 58, Math.max(5, 38 * Math.min(1, value / max)), 7, 3.5);
+    ctx.fillStyle = color; ctx.fill();
   });
-  // One measured bottom line: status and/or enemy intent, ellipsized to fit.
+  // Ability + status/intent share the strip's right end, measured to fit.
+  const ability = ABILITIES[unit.ability];
   const parts = [];
+  if (ability && unit.ability !== 'none') {
+    parts.push(unit.cooldown <= 0 ? `${ability.name} READY` : `${ability.name} (${unit.cooldown})`);
+  }
   const labels = statusLabels(unit);
   if (labels.length) parts.push(labels.join(' · '));
   if (unit.side === 'enemy' && ui.intentText) parts.push(ui.intentText);
   if (parts.length) {
-    const line = ellipsize(ctx, parts.join(' — '), rw, 12.5, true);
-    text(ctx, line, rx, y + h - 15, {
-      size: 12.5, bold: true,
-      color: unit.side === 'enemy' && ui.intentText ? '#ff9a9a' : '#ffb35c',
+    const line = ellipsize(ctx, parts.join(' — '), 252, 12.5, true);
+    text(ctx, line, x + w - 16, y + 62, {
+      size: 12.5, bold: true, align: 'right',
+      color: unit.side === 'enemy' && ui.intentText ? '#ff9a9a' : '#ffd76a',
     });
   }
 }
 
-function drawMinimap(ctx, ui, x, y) {
-  const cw = 15, ch = 11;
-  panel(ctx, x - 10, y - 26, BOARD.cols * cw + 20, BOARD.rows * ch + 40);
-  text(ctx, 'BATTLE MAP', x + (BOARD.cols * cw) / 2, y - 14,
-    { size: 11, bold: true, align: 'center', color: PALETTE.muted });
-  for (let gy = 0; gy < BOARD.rows; gy++) {
-    for (let gx = 0; gx < BOARD.cols; gx++) {
-      const terrCh = terrainCharAt(ui.state, gx, gy);
-      ctx.fillStyle = tileFills(ui)[terrCh][0];
-      ctx.fillRect(x + gx * cw, y + gy * ch, cw - 1, ch - 1);
-    }
-  }
-  for (const unit of livingUnits(ui.state)) {
-    ctx.beginPath();
-    ctx.arc(x + unit.x * cw + cw / 2, y + unit.y * ch + ch / 2, 4.6, 0, Math.PI * 2);
-    ctx.fillStyle = unit.side === 'player' ? '#7db4ff' : '#ff6a6a';
+/**
+ * Battle log as fading toasts over the meadow, newest lowest and
+ * brightest. No chat box: three translucent lines that get out of
+ * the way, full log still saved with L.
+ */
+function drawLogToasts(ctx, ui) {
+  const lines = ui.state.log.slice(-3);
+  lines.forEach((line, i) => {
+    const age = lines.length - 1 - i; // 0 = newest
+    const shown = ellipsize(ctx, line, 470, 13.5);
+    ctx.font = `700 13.5px ${FONT}`;
+    const wdt = Math.min(502, ctx.measureText(shown).width + 30);
+    const x = 14;
+    const y = 668 - age * 30;
+    ctx.save();
+    ctx.globalAlpha = age === 0 ? 0.94 : age === 1 ? 0.62 : 0.38;
+    rr(ctx, x, y, wdt, 25, 12.5);
+    ctx.fillStyle = 'rgba(18,12,32,0.78)';
     ctx.fill();
-    ctx.strokeStyle = '#fff6e0'; ctx.lineWidth = 1.4; ctx.stroke();
-  }
+    ctx.strokeStyle = age === 0 ? 'rgba(232,179,75,0.55)' : 'rgba(232,179,75,0.22)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(x + 14, y + 12.5, 3.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff8a3c'; ctx.fill();
+    text(ctx, shown, x + 26, y + 13, { size: 13.5, bold: age === 0, color: '#fff6e0' });
+    ctx.restore();
+  });
 }
 
 function drawPreview(ctx, ui) {
@@ -1080,18 +1208,25 @@ function drawActionMenu(ctx, ui) {
 function drawBanner(ctx, ui) {
   const b = ui.banner;
   if (!b) return;
-  const p = Math.min(1, b.t / 0.28);
+  const p = Math.min(1, b.t / 0.34);
   const out = b.t > b.dur - 0.3 ? Math.max(0, (b.dur - b.t) / 0.3) : 1;
-  const alpha = Math.min(p, out);
+  const alpha = Math.min(1, p * 1.6, out);
+  // The banner band slams in from the left with an overshoot settle;
+  // text rides a beat behind it. Reduced motion: plain fade.
+  const reduced = ui.settings && ui.settings.reducedMotion;
+  const slide = reduced ? 0 : (1 - (1 - Math.pow(1 - p, 3))) * -VIEW.width
+    + Math.sin(Math.min(1, p) * Math.PI) * 26;
+  const textSlide = reduced ? 0 : (1 - p) * -160;
   ctx.save();
   ctx.globalAlpha = alpha;
+  ctx.translate(slide, 0);
   const y = 318;
   hazardStripe(ctx, 0, y - 74, VIEW.width, 16);
   hazardStripe(ctx, 0, y + 58, VIEW.width, 16);
   ctx.fillStyle = 'rgba(16,10,28,0.82)';
   ctx.fillRect(0, y - 58, VIEW.width, 116);
-  const scale = 0.8 + 0.2 * p;
-  ctx.translate(VIEW.width / 2, y);
+  const scale = 0.86 + 0.14 * p;
+  ctx.translate(VIEW.width / 2 + textSlide - slide, y);
   ctx.scale(scale, scale);
   text(ctx, b.title, 4, 4, { size: 76, bold: true, align: 'center', color: '#171221', font: FONT_DISPLAY, shadow: false });
   text(ctx, b.title, 0, 0, { size: 76, bold: true, align: 'center', color: b.color || '#ffd76a', font: FONT_DISPLAY });
@@ -1101,42 +1236,94 @@ function drawBanner(ctx, ui) {
 
 function drawFloaters(ctx, ui) {
   for (const f of ui.floaters) {
+    // Ballistic damage numbers: launch, gravity arc, pop scale that
+    // overshoots then settles, fade only in the last third of life.
+    const t = f.t;
+    const x = f.x + (f.vx || 0) * t;
+    const y = f.y + (f.vy || -90) * t + 210 * t * t;
+    const pop = t < 0.16 ? 0.6 + (t / 0.16) * 0.62 : 1.22 - Math.min(0.22, (t - 0.16) * 0.9);
     ctx.save();
-    ctx.globalAlpha = Math.max(0, 1 - f.t / f.life);
-    text(ctx, f.text, f.x, f.y - f.t * 46,
+    ctx.globalAlpha = t < f.life * 0.66 ? 1 : Math.max(0, 1 - (t - f.life * 0.66) / (f.life * 0.34));
+    ctx.translate(x, y);
+    ctx.scale(pop, pop);
+    ctx.rotate((f.vx || 0) * 0.00045);
+    text(ctx, f.text, 0, 0,
       { size: f.size || 26, bold: true, align: 'center', color: f.color, font: FONT_DISPLAY });
     ctx.restore();
   }
   for (const p of ui.particles) {
+    const lifeFrac = p.t / p.life;
     ctx.save();
-    ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
-    ctx.beginPath();
-    ctx.arc(p.x + p.vx * p.t, p.y + p.vy * p.t + 130 * p.t * p.t, p.size, 0, Math.PI * 2);
-    ctx.fillStyle = p.color;
-    ctx.fill();
+    if (p.dust) {
+      // Dust: drifts out, decelerates, expands, thins.
+      const drag = 1 - Math.exp(-p.t * 3.2);
+      ctx.globalAlpha = Math.max(0, (1 - lifeFrac)) * 0.8;
+      ctx.beginPath();
+      ctx.ellipse(p.x + p.vx * drag * 0.42, p.y + p.vy * p.t + 26 * p.t * p.t,
+        p.size * (1 + lifeFrac * 1.7), p.size * 0.55 * (1 + lifeFrac), 0, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+    } else {
+      ctx.globalAlpha = Math.max(0, 1 - lifeFrac);
+      ctx.beginPath();
+      ctx.arc(p.x + p.vx * p.t, p.y + p.vy * p.t + 190 * p.t * p.t,
+        p.size * (1 - lifeFrac * 0.45), 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+    }
     ctx.restore();
   }
   for (const pr of ui.projectiles) {
     const t = Math.min(1, pr.t / pr.dur);
-    const x = pr.x1 + (pr.x2 - pr.x1) * t;
-    const y = pr.y1 + (pr.y2 - pr.y1) * t - Math.sin(t * Math.PI) * (pr.arc || 40);
+    const posAt = (tt) => ({
+      x: pr.x1 + (pr.x2 - pr.x1) * tt,
+      y: pr.y1 + (pr.y2 - pr.y1) * tt - Math.sin(tt * Math.PI) * (pr.arc || 40),
+    });
+    const { x, y } = posAt(t);
+    // Trail: fading ghosts along the arc already travelled.
+    for (let i = 1; i <= 6; i++) {
+      const tt = t - i * 0.035;
+      if (tt < 0) break;
+      const g = posAt(tt);
+      ctx.save();
+      ctx.globalAlpha = 0.34 - i * 0.05;
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, pr.kind === 'fire' ? 13 - i * 1.7 : 4.6 - i * 0.55, 0, Math.PI * 2);
+      ctx.fillStyle = pr.kind === 'fire' ? '#ff8a3c' : pr.kind === 'heal' ? '#52e08a' : '#d6e9ff';
+      ctx.fill();
+      ctx.restore();
+    }
     if (pr.kind === 'fire') {
-      const grad = ctx.createRadialGradient(x, y, 2, x, y, 22);
+      const flicker = 20 + Math.sin(ui.time * 46) * 3.5;
+      const grad = ctx.createRadialGradient(x, y, 2, x, y, flicker + 4);
       grad.addColorStop(0, '#fff3c4');
       grad.addColorStop(0.45, '#ff8a3c');
       grad.addColorStop(1, 'rgba(255,80,40,0)');
       ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, flicker + 4, 0, Math.PI * 2); ctx.fill();
     } else if (pr.kind === 'heal') {
-      text(ctx, '+', x, y, { size: 30, bold: true, align: 'center', color: '#52e08a', font: FONT_DISPLAY });
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(ui.time * 8) * 0.25);
+      text(ctx, '+', 0, 0, { size: 32, bold: true, align: 'center', color: '#52e08a', font: FONT_DISPLAY });
+      ctx.restore();
     } else {
-      const angle = Math.atan2(pr.y2 - pr.y1, pr.x2 - pr.x1);
+      // Arrow points along its velocity, not at the target: the nose
+      // dips as gravity takes the arc over.
+      const ahead = posAt(Math.min(1, t + 0.02));
+      const angle = Math.atan2(ahead.y - y, ahead.x - x);
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(angle);
+      ctx.strokeStyle = '#8a6a44'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-15, 0); ctx.lineTo(11, 0); ctx.stroke();
       ctx.fillStyle = '#e6edf7';
       ctx.beginPath();
-      ctx.moveTo(14, 0); ctx.lineTo(-8, -3.4); ctx.lineTo(-12, 0); ctx.lineTo(-8, 3.4);
+      ctx.moveTo(17, 0); ctx.lineTo(8, -3.6); ctx.lineTo(8, 3.6);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ff8a3c';
+      ctx.beginPath();
+      ctx.moveTo(-15, 0); ctx.lineTo(-20, -5); ctx.lineTo(-17, 0); ctx.lineTo(-20, 5);
       ctx.closePath(); ctx.fill();
       ctx.restore();
     }
@@ -1158,42 +1345,34 @@ function drawBattleHud(ctx, ui) {
   text(ctx, state.phase === 'player' ? 'YOUR MOVE' : state.phase === 'enemy' ? 'ENEMY PHASE' : 'BATTLE OVER',
     1187, 48, { size: 14, bold: true, align: 'center', color: state.phase === 'player' ? '#7db4ff' : '#ff8a8a' });
 
-  // Bottom band.
+  // Bottom band, slim: log toasts float over the meadow, one compact
+  // unit strip, small toggles, and a big END TURN. The field owns the
+  // rest of the screen.
+  drawLogToasts(ctx, ui);
   const focus = ui.hoverUnit || ui.selected;
-  if (focus) drawUnitCard(ctx, ui, focus, 14, 642, 468, 146);
+  if (focus) drawUnitStrip(ctx, ui, focus, 14, 706, 772, 80);
   else {
-    panel(ctx, 14, 642, 468, 146);
-    text(ctx, 'Select a hero', 36, 676, { size: 22, bold: true, color: '#ffd76a' });
-    text(ctx, 'Blue tiles are movement. Red tiles are attack reach.', 36, 706, { size: 15, color: PALETTE.muted });
-    text(ctx, 'Forest and ruins give cover. Hills hit harder.', 36, 730, { size: 15, color: PALETTE.muted });
-    text(ctx, 'Flank a foe with a partner for +Hit and +DMG.', 36, 754, { size: 15, color: PALETTE.muted });
+    panel(ctx, 14, 706, 772, 80);
+    text(ctx, 'Select a hero', 36, 730, { size: 20, bold: true, color: '#ffd76a' });
+    text(ctx, 'Blue tiles are movement. Red tiles are attack reach. Forest and ruins give cover, hills hit harder, flanking pays.',
+      36, 758, { size: 14, color: PALETTE.muted });
   }
-
-  // Battle log, bottom-centre.
-  panel(ctx, 494, 642, 384, 146);
-  text(ctx, 'BATTLE LOG', 514, 660, { size: 12, bold: true, color: PALETTE.muted });
-  state.log.slice(-5).forEach((line, i) => {
-    text(ctx, ellipsize(ctx, line, 346, 13.5), 514, 684 + i * 21, { size: 13.5, color: i === 4 ? '#fff6e0' : PALETTE.muted });
-  });
-
-  // Minimap + terrain readout + End Turn, bottom-right.
-  drawMinimap(ctx, ui, 906, 668);
   const hoverTerr = ui.hover ? terrainAt(state, ui.hover.gx, ui.hover.gy) : null;
   if (hoverTerr) {
-    text(ctx, hoverTerr.name, 1187, 650, { size: 13, bold: true, align: 'center', color: '#ffd76a' });
+    text(ctx, hoverTerr.name, 896, 700, { size: 13, bold: true, align: 'center', color: '#ffd76a' });
   }
-  const canEnd = state.phase === 'player' && !ui.busy && !ui.preview;
-  button(ctx, ui, 'end-turn', 1108, 664, 158, 56, 'END TURN', { primary: canEnd, enabled: canEnd, size: 19, sub: 'Press E' });
-  button(ctx, ui, 'mute', 1108, 730, 74, 40, ui.muted ? 'SOUND OFF' : 'SOUND ON', { size: 12 });
-  button(ctx, ui, 'quit-title', 1192, 730, 74, 40, 'TITLE', { size: 13 });
-  // Danger overlay toggle: the single most useful button in tactics.
-  button(ctx, ui, 'threat', 906, 730, 190, 40,
+  button(ctx, ui, 'threat', 798, 706, 196, 38,
     ui.showThreat ? 'DANGER: ON (T)' : 'DANGER: OFF (T)',
     { size: 13, primary: !!ui.showThreat });
+  button(ctx, ui, 'mute', 798, 750, 94, 36, ui.muted ? 'SOUND OFF' : 'SOUND ON', { size: 11.5 });
+  button(ctx, ui, 'quit-title', 900, 750, 94, 36, 'TITLE', { size: 12.5 });
   if (ui.showThreat && ui.hoverThreatText) {
-    text(ctx, ui.hoverThreatText, 1001, 722,
+    text(ctx, ellipsize(ctx, ui.hoverThreatText, 300, 12, true), 896, 700,
       { size: 12, bold: true, align: 'center', color: '#ffb35c' });
   }
+  const canEnd = state.phase === 'player' && !ui.busy && !ui.preview;
+  button(ctx, ui, 'end-turn', 1006, 706, 260, 80, 'END TURN',
+    { primary: canEnd, enabled: canEnd, size: 26, sub: 'Press E' });
 
   drawActionMenu(ctx, ui);
   drawPreview(ctx, ui);

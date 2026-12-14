@@ -41,7 +41,7 @@ export function screenToTile(px, py) {
 
 export const PALETTE = {
   ink: '#171221',
-  panel: 'rgba(24,18,38,0.92)',
+  panel: 'rgba(24,18,38,0.96)',
   panelEdge: '#e8b34b',
   panelEdgeSoft: 'rgba(232,179,75,0.45)',
   text: '#f6ecd7',

@@ -1,5 +1,19 @@
 # Ember Banner — changelog
 
+## 1.2 — the living field
+
+- **Units move like bodies.** Idle breathing and weight sway, bounding
+  tile steps with hop arcs, squash-and-stretch landings and kicked-up
+  dust, directional attack lunges with wind-up, recoil shoves, hit
+  shake, ballistic damage numbers, toppling defeats, projectile trails
+  that dip with gravity, and phase banners that slam in.
+- **A living world.** Birds cross the dusk, god rays fan from the low
+  sun, foreground grass sways, tiles carry lit texture (grass flecks,
+  dirt ruts, stone cracks) and far rows recede into the dusk.
+- **Slim HUD.** The battle log is three fading toasts, the minimap is
+  gone, and the unit card is one compact strip. The field owns the
+  screen; END TURN is big enough to hit at deadline o'clock.
+
 ## 1.1 — the commander's edition
 
 - **Enemy commander.** The raiders now fight as a pack: focus fire on

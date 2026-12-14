@@ -144,7 +144,12 @@ function showBanner(title, sub, color, dur = 1.5) {
 
 function addFloater(unit, textValue, color, size = 27) {
   const pos = unitScreenPos(ui.state, unit);
-  ui.floaters.push({ x: pos.x, y: pos.y - 120, text: textValue, color, size, t: 0, life: 1.25 });
+  // Damage numbers are little projectiles: launched up with a random
+  // sideways kick, gravity bends them over, they settle as they fade.
+  ui.floaters.push({
+    x: pos.x + (rng() - 0.5) * 26, y: pos.y - 118, text: textValue, color, size,
+    t: 0, life: 1.35, vx: (rng() - 0.5) * 90, vy: -(150 + rng() * 70),
+  });
 }
 
 function burst(unit, color, count = 16) {
@@ -157,6 +162,32 @@ function burst(unit, color, count = 16) {
       t: 0, life: 0.55 + rng() * 0.4, color, size: 2.5 + rng() * 3.5,
     });
   }
+}
+
+// Dust kicked up by feet landing, lunges and falls: low, wide, slow,
+// expanding as it settles. The opposite of a spark burst.
+function dust(unit, count = 8, spread = 1) {
+  const pos = unitScreenPos(ui.state, unit);
+  for (let i = 0; i < count; i++) {
+    const dir = rng() < 0.5 ? -1 : 1;
+    ui.particles.push({
+      x: pos.x + (rng() - 0.5) * 34, y: pos.y + 4,
+      vx: dir * (26 + rng() * 62) * spread, vy: -(12 + rng() * 38),
+      t: 0, life: 0.5 + rng() * 0.45, color: 'rgba(214,192,150,0.55)',
+      size: 3.5 + rng() * 4.5, dust: true,
+    });
+  }
+}
+
+// A hit physically shoves the defender away from the blow and rattles it.
+function recoil(unit, fromUnit, power = 1) {
+  const a = unitScreenPos(ui.state, fromUnit);
+  const d = unitScreenPos(ui.state, unit);
+  const dx = d.x - a.x, dy = (d.y - a.y) * 0.35;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  unit.recoilX = (dx / len) * 17 * power;
+  unit.recoilY = (dy / len) * 8 * power;
+  unit.squash = -0.16 * power; // compressed by the blow, springs back
 }
 
 // ---------------------------------------------------------------------------
@@ -178,21 +209,32 @@ function tween(durMs, fn) {
 async function animateMove(unit, path) {
   if (!path.length) return;
   ui.movingUnitId = unit.id;
+  const reduced = ui.settings.reducedMotion;
   for (const step of path) {
     const from = unitScreenPos(ui.state, unit);
     const terr = terrainAt(ui.state, step.x, step.y);
     const c = tileCenter(step.x, step.y, terr ? terr.elev : 0);
     const to = { x: c.x, y: c.y + 16 };
     if (step.x !== unit.x) unit.facing = step.x > unit.x ? 1 : -1;
+    // Lean into the step, stretch tall mid-hop, squash flat on landing:
+    // the classic anticipation arc, so a tile step reads as a bound.
+    unit.lean = Math.max(-1, Math.min(1, (to.x - from.x) / 88)) * 0.16;
     sfx.move();
-    await tween(150, (t) => {
-      unit.ox = (to.x - from.x) * t;
-      unit.oy = (to.y - from.y) * t - Math.sin(t * Math.PI) * 7;
+    const hop = reduced ? 4 : 17;
+    await tween(reduced ? 90 : 185, (t) => {
+      // Ease out of the crouch, ease into the landing.
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      unit.ox = (to.x - from.x) * e;
+      unit.oy = (to.y - from.y) * e - Math.sin(t * Math.PI) * hop;
+      unit.squash = Math.sin(t * Math.PI) * 0.13 - (t > 0.86 ? (t - 0.86) * 1.5 : 0);
     });
     unit.x = step.x;
     unit.y = step.y;
     unit.ox = 0;
     unit.oy = 0;
+    unit.squash = reduced ? 0 : -0.2; // landing squash, springs back in frame()
+    unit.lean = 0;
+    if (!reduced) dust(unit, 6);
   }
   ui.movingUnitId = null;
 }
@@ -202,21 +244,51 @@ async function animateStrike(attacker, defender, kind) {
   attacker.facing = defender.x >= attacker.x ? 1 : -1;
   const a = unitScreenPos(ui.state, attacker);
   const d = unitScreenPos(ui.state, defender);
+  const reduced = ui.settings.reducedMotion;
   if (kind === 'melee') {
+    // Wind up backwards, strike through the target line, recover.
+    // The lunge is a vector, so diagonal blows travel diagonally.
+    const dx = d.x - a.x, dy = (d.y - a.y) * 0.45;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const reach = Math.min(46, len * 0.42);
+    const ux = (dx / len) * reach, uy = (dy / len) * reach;
+    attacker.lean = attacker.facing * 0.1;
+    await tween(reduced ? 60 : 110, (t) => {
+      const e = t * t;
+      attacker.lungeX = -ux * 0.32 * e;
+      attacker.lungeY = -uy * 0.32 * e + e * 3;
+      attacker.squash = -0.1 * e;
+    });
     sfx.sword();
-    await tween(130, (t) => { attacker.lunge = Math.sin(t * Math.PI) * 26; });
-    attacker.lunge = 0;
+    await tween(reduced ? 70 : 120, (t) => {
+      const e = 1 - Math.pow(1 - t, 3); // fast out of the wind-up
+      attacker.lungeX = ux * e - ux * 0.32 * (1 - e);
+      attacker.lungeY = uy * e - Math.sin(t * Math.PI) * 7;
+      attacker.squash = 0.12 * Math.sin(t * Math.PI);
+    });
+    if (!reduced) dust(attacker, 5, 0.7);
+    await tween(reduced ? 60 : 170, (t) => {
+      const e = 1 - Math.pow(1 - t, 2);
+      attacker.lungeX = ux * (1 - e);
+      attacker.lungeY = uy * (1 - e);
+    });
+    attacker.lungeX = 0; attacker.lungeY = 0; attacker.lean = 0;
   } else {
     if (kind === 'fire') sfx.fire();
     else if (kind === 'heal') sfx.heal();
     else sfx.bow();
+    // Ranged casters rock back as the shot leaves, then settle.
+    attacker.squash = -0.08;
+    attacker.recoilX = -attacker.facing * 7;
+    const dist = Math.hypot(d.x - a.x, d.y - a.y);
+    const dur = Math.max(0.26, Math.min(0.52, dist / 900));
     ui.projectiles.push({
-      x1: a.x + 20 * attacker.facing, y1: a.y - 78,
-      x2: d.x, y2: d.y - 62, t: 0, dur: 0.34,
+      x1: a.x + 24 * attacker.facing, y1: a.y - 92,
+      x2: d.x, y2: d.y - 66, t: 0, dur,
       kind: kind === 'fire' ? 'fire' : kind === 'heal' ? 'heal' : 'arrow',
-      arc: kind === 'arrow' ? 46 : 26,
+      arc: kind === 'arrow' ? 40 + dist * 0.09 : 30,
     });
-    await wait(350);
+    await wait(dur * 1000 + 30);
   }
   ui.attackingUnitId = null;
 }
@@ -241,7 +313,9 @@ async function executeStrike(attacker, defender, opts = {}) {
     if (attacker.side === 'player') stats.misses += 1;
   } else {
     defender.flash = 1;
-    ui.shake = result.crit ? 0.7 : 0.35;
+    recoil(defender, attacker, result.crit ? 1.7 : 1);
+    if (result.killed) dust(defender, 14, 1.4);
+    ui.shake = result.crit ? 0.85 : 0.4;
     if (result.crit) {
       sfx.crit();
       addFloater(defender, `CRITICAL! -${result.dmg}`, '#ffd76a', 32);
@@ -286,7 +360,9 @@ async function executeStrike(attacker, defender, opts = {}) {
       pushLog(ui.state, `${defender.name} counters — ${counter.missReason}`);
     } else {
       attacker.flash = 1;
-      ui.shake = 0.35;
+      recoil(attacker, defender, counter.killed ? 1.6 : 0.9);
+      if (counter.killed) dust(attacker, 14, 1.4);
+      ui.shake = 0.4;
       sfx.hit();
       addFloater(attacker, `-${counter.dmg}`, attacker.side === 'enemy' ? '#ffb35c' : '#ff8a8a', 27);
       burst(attacker, '#ff6a6a', 12);
@@ -318,6 +394,7 @@ async function executeFireball(caster, cx, cy) {
     burst(victim, '#ff8a3c', 24);
     if (result.hit) {
       victim.flash = 1;
+      recoil(victim, caster, result.killed ? 1.6 : 1.15);
       addFloater(victim, `-${result.dmg}`, '#ffb35c', 29);
       caster.damageDealt = (caster.damageDealt || 0) + result.dmg;
       ui.state.stats.damageDealt += result.dmg;
@@ -395,6 +472,7 @@ async function playPhaseEvents(events) {
   for (const event of events) {
     if (event.kind !== 'burning') continue;
     event.unit.flash = 1;
+    event.unit.squash = -0.14;
     burst(event.unit, '#ff8a3c', 18);
     addFloater(event.unit, `BURNING -${event.dmg}`, '#ff8a3c', 24);
     pushLog(ui.state, `${event.unit.name} burns for ${event.dmg}.`);
@@ -955,7 +1033,15 @@ function frame(now) {
   if (ui.state) {
     for (const unit of ui.state.units) {
       unit.flash = Math.max(0, unit.flash - dt * 2.4);
-      if (!unit.alive && unit.fade > 0) unit.fade = Math.max(0, unit.fade - dt * 0.9);
+      // Springs: squash and recoil decay with a slight overshoot feel
+      // via fast exponential settle; the body never snaps rigidly.
+      if (ui.movingUnitId !== unit.id && ui.attackingUnitId !== unit.id) {
+        unit.squash = (unit.squash || 0) * Math.pow(0.0001, dt);
+        if (Math.abs(unit.squash) < 0.004) unit.squash = 0;
+      }
+      unit.recoilX = (unit.recoilX || 0) * Math.pow(0.00005, dt);
+      unit.recoilY = (unit.recoilY || 0) * Math.pow(0.00005, dt);
+      if (!unit.alive && unit.fade > 0) unit.fade = Math.max(0, unit.fade - dt * 0.55);
     }
   }
   const scale = Math.min(canvas.width / VIEW.width, canvas.height / VIEW.height);

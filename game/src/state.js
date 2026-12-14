@@ -38,7 +38,7 @@ function makeUnit(name, clsKey, side, x, y, diff) {
     alive: true,
     facing: side === 'player' ? 1 : -1,
     // Render-only animation offsets, in pixels from the unit's tile centre.
-    ox: 0, oy: 0, flash: 0, lunge: 0, fade: 1,
+    ox: 0, oy: 0, flash: 0, lunge: 0, lungeX: 0, lungeY: 0, recoilX: 0, recoilY: 0, squash: 0, lean: 0, fade: 1,
     seedPhase: (nextId * 1.37) % (Math.PI * 2),
   };
 }
